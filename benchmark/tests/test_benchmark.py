@@ -80,6 +80,72 @@ class Scrub(unittest.TestCase):
                     self.assertNotIn(key, read(os.path.join(folder, name)))
 
 
+class ScrubProxies(unittest.TestCase):
+    def test_proxy_and_base_url_credentials_are_secrets(self):
+        env = {"HTTPS_PROXY": "http://alice:s3cr3t-pass@proxy:3128", "ANTHROPIC_BASE_URL": "https://gw.example/v1",
+               "ANTHROPIC_API_KEY": "sk-ant-" + "y" * 30}
+        found = scrub.secrets(env)
+        self.assertIn("s3cr3t-pass", found)
+        self.assertIn("http://alice:s3cr3t-pass@proxy:3128", found)
+        self.assertNotIn("https://gw.example/v1", found)
+
+
+class FakeAgent(unittest.TestCase):
+    """runner.execute and agent.run_claude against tests/fake_claude.py: no model calls."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        bin_dir = os.path.join(self.tmp, "bin"); os.makedirs(bin_dir)
+        os.symlink(os.path.join(ROOT, "tests", "fake_claude.py"), os.path.join(bin_dir, "claude"))
+        self.saved = dict(os.environ)
+        os.environ["PATH"] = bin_dir + os.pathsep + os.environ["PATH"]
+        os.environ["ANTHROPIC_API_KEY"] = "sk-ant-fake-" + "z" * 30
+        self.arm = os.path.join(self.tmp, "arm", "skills", "ballerina"); os.makedirs(self.arm)
+        self.template = os.path.join(self.tmp, "home"); os.makedirs(self.template)
+
+    def tearDown(self):
+        os.environ.clear(); os.environ.update(self.saved)
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def execute(self, mode, timeout=60):
+        task = dict(tasks.all_tasks()["http-version-plain-http"], prompt=f"MODE:{mode}")
+        entry = {"task": task, "model": {"id": "fake", "effort": None},
+                 "arm": {"name": "a", "sha": "1", "discover": True}, "rep": 1}
+        resolved = {"timeouts_s": {"answer": timeout, "build": timeout}, "run_budget_usd": {"answer": 1}}
+        run_dir = os.path.join(self.tmp, "runs", mode)
+        return run_dir, runner.execute(entry, run_dir, 1, os.path.join(self.tmp, "arm"), self.template, resolved,
+                                       "fake-model", scrub.secrets(), "fake 1.0")
+
+    def test_pass_run_is_scored_traced_and_scrubbed(self):
+        run_dir, meta = self.execute("pass")
+        self.assertEqual((meta["status"], meta["void"]), ("pass", False))
+        key = os.environ["ANTHROPIC_API_KEY"]
+        for folder, _, files in os.walk(run_dir):
+            for name in files:
+                self.assertNotIn(key, read(os.path.join(folder, name)))
+
+    def test_void_when_the_skill_never_loads(self):
+        _, meta = self.execute("void")
+        self.assertTrue(meta["void"])
+
+    def test_silent_agent_times_out(self):
+        import time
+        start = time.monotonic()
+        _, meta = self.execute("silent", timeout=2)
+        self.assertLess(time.monotonic() - start, 15)
+        self.assertTrue(meta["timed_out"])
+
+    def test_overloaded_api_is_an_infrastructure_error(self):
+        _, meta = self.execute("overloaded")
+        self.assertEqual(meta["status"], "error")
+
+    def test_rate_limit_and_subscription_stop_the_batch(self):
+        for mode in ("ratelimit", "subscription"):
+            with self.assertRaises(runner.agent.StopBatch):
+                self.execute(mode)
+
+
 class Config(unittest.TestCase):
     def cli(self, **kw):
         base = dict(suite=None, task=None, arm=None, model=None, reps=None, budget=None, name=None)
@@ -145,7 +211,7 @@ class Runner(unittest.TestCase):
                     "arms": [{"name": "a"}, {"name": "b"}]}
         task_list = [{"id": "x", "kind": "answer"}, {"id": "y", "kind": "build"}]
         names = [runner.run_name(e) for e in runner.matrix(resolved, task_list)]
-        self.assertEqual(names, ["x__a__m__r1", "x__b__m__r1", "y__a__m__r1", "y__b__m__r1", "x__a__m__r2", "x__b__m__r2"])
+        self.assertEqual(names, ["x__a__m__r1", "x__b__m__r1", "y__b__m__r1", "y__a__m__r1", "x__b__m__r2", "x__a__m__r2"])
 
     def test_report_on_a_fake_batch(self):
         with tempfile.TemporaryDirectory() as batch:

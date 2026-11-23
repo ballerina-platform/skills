@@ -14,7 +14,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """Run a batch: every task x model x arm x repetition, restartable, within a budget."""
-import json, os, re, shutil, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 
 from lib import agent, arms as arms_lib, ballerina, config as config_lib, scrub, tasks as tasks_lib, trace as trace_lib
 
@@ -28,14 +28,15 @@ def slug(text):
 
 
 def matrix(resolved, tasks):
-    """Arms alternate inside each (rep, task, model) so drift hits every arm alike."""
-    entries = []
+    """Every arm runs once per (rep, task, model); which arm goes first rotates, so drift and a budget stop hit all."""
+    entries, arms = [], resolved["arms"]
     for rep in range(1, max(resolved["reps"].values()) + 1):
-        for task in tasks:
+        for index, task in enumerate(tasks):
             if rep > resolved["reps"][task["kind"]]:
                 continue
+            shift = (rep - 1 + index) % len(arms)
             for model in resolved["models"]:
-                for arm in resolved["arms"]:
+                for arm in arms[shift:] + arms[:shift]:
                     entries.append({"task": task, "model": model, "arm": arm, "rep": rep})
     return entries
 
@@ -97,15 +98,12 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
 
     arm_dirs = {a["name"]: arms_lib.export(resolved["repo"], a, os.path.join(batch, "arms", a["name"]))
                 for a in resolved["arms"]}
-    template = None
+    templates = {}
     if any(a["discover"] for a in resolved["arms"]):
         log(f"preparing a Ballerina home with bal discover {resolved['discover_version']}")
-        template = ballerina.build_template(os.path.join(batch, "env", "bal-home"), resolved["discover_version"])
-    else:
-        template = os.path.join(batch, "env", "bal-home-empty")
-        os.makedirs(template, exist_ok=True)
-    fallback = ballerina.fallback_bin(os.path.join(batch, "env", "no-discover-bin")) \
-        if any(not a["discover"] for a in resolved["arms"]) else None
+        templates[True] = ballerina.build_template(os.path.join(batch, "env", "bal-home"), resolved["discover_version"])
+    if any(not a["discover"] for a in resolved["arms"]):
+        templates[False] = ballerina.build_template(os.path.join(batch, "env", "bal-home-no-discover"), None)
 
     models = {}
     with tempfile.TemporaryDirectory(prefix="bench-preflight-") as tmp:
@@ -116,12 +114,22 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
             models[(model["id"], model["effort"])] = got
             log(f"model {model['id']} (effort {model['effort'] or 'default'}) -> {got}")
 
-    manifest = {"batch_id": batch_id, "config_hash": digest, "config": {k: v for k, v in resolved.items()},
-                "task_set_version": resolved["task_set_version"], "resolved_models": {f"{k[0]}:{k[1] or ''}": v for k, v in models.items()},
-                "versions": {"ballerina": bal_version, "claude": os.popen("claude --version 2>/dev/null").read().strip(),
-                             "python": sys.version.split()[0]},
-                "started": json.load(open(manifest_path))["started"] if os.path.exists(manifest_path) else time.strftime("%Y-%m-%dT%H:%M:%S")}
-    json.dump(manifest, open(manifest_path, "w"), indent=2)
+    claude_version = subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
+    resolved_models = {f"{k[0]}:{k[1] or ''}": v for k, v in models.items()}
+    versions = {"ballerina": bal_version, "claude": claude_version, "python": sys.version.split()[0]}
+    if os.path.exists(manifest_path):
+        old = json.load(open(manifest_path))
+        drift = [f"{k}: {old['versions'].get(k)} -> {versions[k]}" for k in ("ballerina", "claude") if old["versions"].get(k) != versions[k]]
+        drift += [f"model {k}: {old['resolved_models'].get(k)} -> {v}" for k, v in resolved_models.items()
+                  if old["resolved_models"].get(k) != v]
+        require(not drift, f"{batch_id} can't be continued: {'; '.join(drift)}. Start a new batch.")
+        manifest = dict(old, restarts=old.get("restarts", []) + [time.strftime("%Y-%m-%dT%H:%M:%S")])
+    else:
+        manifest = {"batch_id": batch_id, "config_hash": digest, "config": resolved,
+                    "task_set_version": resolved["task_set_version"], "resolved_models": resolved_models,
+                    "versions": versions, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    with open(manifest_path, "w") as handle:
+        json.dump(manifest, handle, indent=2)
 
     secrets = scrub.secrets()
     spent = 0.0
@@ -139,14 +147,16 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
                 log(f"budget ${resolved['budget_usd']:.2f} reached (spent ${spent:.2f}); stopping")
                 break
             for attempt in (1, 2, 3):
-                meta = execute(entry, run_dir, attempt, arm_dirs[entry["arm"]["name"]], template, fallback, resolved,
-                               models[(entry["model"]["id"], entry["model"]["effort"])], secrets)
+                meta = execute(entry, run_dir, attempt, arm_dirs[entry["arm"]["name"]], templates[entry["arm"]["discover"]],
+                               resolved, models[(entry["model"]["id"], entry["model"]["effort"])], secrets, claude_version)
                 spent += meta.get("cost_usd") or 0
-                if meta["void"] and attempt < 3:
+                retry = meta["void"] or meta["status"] == "error"
+                if retry and attempt < 3:
                     void_dir = f"{run_dir}.void{attempt}"
                     shutil.rmtree(void_dir, ignore_errors=True)
                     os.replace(run_dir, void_dir)
-                    log(f"    void (skill not loaded from the arm), re-running")
+                    log(f"    {'void (skill not loaded from the arm)' if meta['void'] else 'infrastructure error'}: "
+                        f"{meta['evidence'][:80]}; re-running")
                     continue
                 break
             log(f"{index}/{len(entries)} {name}: {meta['status']}{' (void)' if meta['void'] else ''} "
@@ -158,7 +168,7 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
     return batch
 
 
-def execute(entry, run_dir, attempt, arm_dir, template, fallback, resolved, resolved_model, secrets):
+def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_model, secrets, claude_version):
     task, model, arm = entry["task"], entry["model"], entry["arm"]
     kind = task["kind"]
     shutil.rmtree(run_dir, ignore_errors=True)
@@ -167,52 +177,67 @@ def execute(entry, run_dir, attempt, arm_dir, template, fallback, resolved, reso
     try:
         work = os.path.join(scratch, "work"); os.makedirs(work)
         config_dir = os.path.join(scratch, "claude-config"); os.makedirs(config_dir)
+        arm_dir = os.path.join(scratch, "plugin")
+        shutil.copytree(arm_export, arm_dir)
         home, cache = ballerina.run_home(template, scratch)
-        env = agent.run_env({"BALLERINA_HOME_DIR": home, "BAL_DISCOVER_CACHE_DIR": cache},
-                            None if arm["discover"] else fallback)
+        # bal (Java) takes its home from the user record, not $HOME, so it needs BALLERINA_HOME_DIR as well.
+        env = agent.run_env({"HOME": home, "BALLERINA_HOME_DIR": os.path.join(home, ".ballerina"), "BAL_DISCOVER_CACHE_DIR": cache})
         started = time.strftime("%Y-%m-%dT%H:%M:%S")
         clock = time.monotonic()
         result, events = agent.run_claude(task["prompt"], arm_dir, model["id"], model["effort"], kind, work, config_dir,
                                           env, run_dir, resolved["timeouts_s"][kind], resolved["run_budget_usd"].get(kind))
         wall = round(time.monotonic() - clock, 1)
+        timed_out = any(x["e"].get("type") == "bench_timeout" for x in events)
+        init = agent.init_event(events)
         try:
-            agent.check_stop(result)
+            outcome, why = agent.classify(result, init, timed_out)
         except agent.StopBatch:
             shutil.rmtree(run_dir, ignore_errors=True)
             raise
-        init = agent.init_event(events)
         loaded = agent.skill_loaded_from(events, arm_dir)
-        trace = trace_lib.build(events)
+        trace = trace_lib.build(events, trace_lib.transcript_usage(os.path.join(run_dir, "transcripts")))
         facts = trace_lib.facts(trace)
-        json.dump({**trace, "facts": facts}, open(os.path.join(run_dir, "trace.json"), "w"), indent=1)
-        if kind == "answer":
+        with open(os.path.join(run_dir, "trace.json"), "w") as handle:
+            json.dump({**trace, "facts": facts}, handle, indent=1)
+        if outcome == "infra":
+            verdict = {"status": "error", "evidence": why}
+        elif kind == "answer":
             answer = (result or {}).get("result") or ""
-            open(os.path.join(run_dir, "answer.md"), "w").write(answer)
-            verdict = tasks_lib.score_answer(task, answer) if answer else {"status": "fail", "evidence": "no answer"}
-            json.dump(verdict, open(os.path.join(run_dir, "score.json"), "w"), indent=1)
+            with open(os.path.join(run_dir, "answer.md"), "w") as handle:
+                handle.write(answer)
+            verdict = tasks_lib.score_answer(task, answer) if answer else {"status": "fail", "evidence": why or "no answer"}
+            with open(os.path.join(run_dir, "score.json"), "w") as handle:
+                json.dump(verdict, handle, indent=1)
         else:
             transcript = next((os.path.join(d, f) for d, _, fs in os.walk(os.path.join(run_dir, "transcripts"))
                                for f in fs if f.endswith(".jsonl") and "subagents" not in d), None)
-            verdict = tasks_lib.grade_build(task, work, env, os.path.join(run_dir, "checks.json"), transcript)
+            grade_env = dict(env)
+            grade_env.pop("ANTHROPIC_API_KEY", None)
+            verdict = tasks_lib.grade_build(task, work, grade_env, os.path.join(run_dir, "checks.json"), transcript,
+                                            task.get("timeout_s", 900))
             shutil.copytree(work, os.path.join(run_dir, "work"),
                             ignore=shutil.ignore_patterns("target", ".ballerina", "node_modules"))
+        if outcome == "budget" and verdict["status"] != "pass":
+            verdict["evidence"] = f"{why}; {verdict['evidence']}"
+        if timed_out and verdict["status"] != "pass":
+            verdict["evidence"] = f"timed out after {resolved['timeouts_s'][kind]}s; {verdict['evidence']}"
         usage = (result or {}).get("usage") or {}
         plugins = [p.get("name") for p in init.get("plugins", [])]
         meta = {
-            "task": task["id"], "kind": kind, "arm": arm["name"], "arm_sha": arm["sha"], "discover": arm["discover"],
-            "model": model["id"], "effort": model["effort"], "resolved_model": resolved_model, "rep": entry["rep"],
-            "attempt": attempt, "started": started, "wall_s": wall,
-            "status": verdict["status"], "evidence": verdict["evidence"],
-            "void": not loaded, "timed_out": any(x["e"].get("type") == "bench_timeout" for x in events),
+            "task": task["id"], "kind": kind, "arm": arm["name"], "arm_sha": arm["sha"], "arm_dirty": arm.get("dirty"),
+            "discover": arm["discover"], "model": model["id"], "effort": model["effort"], "resolved_model": resolved_model,
+            "claude_model": init.get("model"), "claude_version": claude_version, "rep": entry["rep"], "attempt": attempt,
+            "started": started, "wall_s": wall, "status": verdict["status"], "evidence": verdict["evidence"],
+            "void": not loaded, "timed_out": timed_out,
             "cost_usd": (result or {}).get("total_cost_usd"), "turns": (result or {}).get("num_turns"),
             "tokens": {k: usage.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens",
                                                      "cache_read_input_tokens", "output_tokens")},
             "api_key_source": init.get("apiKeySource"), "plugins": plugins,
-            "extra_plugins": [p for p in plugins if p != "ballerina"], "claude_model": init.get("model"),
-            "facts": facts,
+            "extra_plugins": [p for p in plugins if p != "ballerina"], "facts": facts,
         }
-        json.dump(meta, open(os.path.join(run_dir, "meta.json"), "w"), indent=1)
-        scrub.scrub_tree(run_dir, secrets)
+        with open(os.path.join(run_dir, "meta.json"), "w") as handle:
+            json.dump(meta, handle, indent=1)
         return meta
     finally:
+        scrub.scrub_tree(run_dir, secrets)
         shutil.rmtree(scratch, ignore_errors=True)

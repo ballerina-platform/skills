@@ -15,19 +15,35 @@
 # under the License.
 """Remove secret values from everything a run stores."""
 import os
+from urllib.parse import unquote, urlsplit
 
 REDACTED = "<redacted>"
-SECRET_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+TOKEN_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+URL_VARS = ("ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
 
 
 def secrets(env=None):
+    """Token values, plus any URL-valued variable that carries credentials (the URL, its userinfo, its password)."""
     env = os.environ if env is None else env
-    return [env[name] for name in SECRET_VARS if len(env.get(name) or "") >= 8]
+    found = [env[name] for name in TOKEN_VARS if len(env.get(name) or "") >= 8]
+    for name in URL_VARS:
+        value = env.get(name) or ""
+        try:
+            parts = urlsplit(value if "://" in value else f"http://{value}")
+        except ValueError:
+            continue
+        if parts.password or parts.username:
+            found.append(value)
+            userinfo = value.split("://", 1)[-1].split("@", 1)[0]
+            found += [userinfo, unquote(userinfo)]
+            if parts.password and len(parts.password) >= 4:
+                found += [parts.password, unquote(parts.password)]
+    return sorted({v for v in found if v}, key=len, reverse=True)
 
 
 def scrub_tree(root, values):
     """Replace each secret value in every file under root. Returns the number of files changed."""
-    if not values:
+    if not values or not os.path.isdir(root):
         return 0
     changed = 0
     for folder, _, files in os.walk(root):
@@ -36,7 +52,8 @@ def scrub_tree(root, values):
             try:
                 if os.path.islink(path) or os.path.getsize(path) > 200 * 1024 * 1024:
                     continue
-                data = open(path, "rb").read()
+                with open(path, "rb") as handle:
+                    data = handle.read()
             except OSError:
                 continue
             new = data

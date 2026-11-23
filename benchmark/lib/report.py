@@ -26,11 +26,14 @@ NOTE = ("Scores are automatic checks. Read the runs listed under \"Read by hand\
 def load_runs(batch):
     runs = []
     for meta_path in sorted(glob.glob(os.path.join(batch, "runs", "*", "meta.json"))):
-        meta = json.load(open(meta_path))
+        if ".void" in os.path.basename(os.path.dirname(meta_path)):
+            continue
+        with open(meta_path) as handle:
+            meta = json.load(handle)
         meta["dir"] = os.path.dirname(meta_path)
         meta["name"] = os.path.basename(meta["dir"])
         runs.append(meta)
-    voids = len(glob.glob(os.path.join(batch, "runs", "*.void*")))
+    voids = len([d for d in glob.glob(os.path.join(batch, "runs", "*.void*")) if os.path.isdir(d)])
     return runs, voids
 
 
@@ -47,8 +50,13 @@ def secs(value):
     return "-" if value is None else f"{value:.0f}s"
 
 
+def counted(runs):
+    """Runs that measure the arm: not void, and not an infrastructure error."""
+    return [r for r in runs if not r["void"] and r["status"] != "error"]
+
+
 def cell_stats(runs):
-    valid = [r for r in runs if not r["void"]]
+    valid = counted(runs)
     passed = sum(r["status"] == "pass" for r in valid)
     lo, hi = stats.wilson(passed, len(valid))
     tok = [sum(r["tokens"].values()) for r in valid]
@@ -59,7 +67,7 @@ def cell_stats(runs):
             "discover_calls": sum(r["facts"]["discover_calls"] for r in valid),
             "library_agent_calls": sum(r["facts"]["library_agent_calls"] for r in valid),
             "bal_tool_writes": sum(r["facts"]["bal_tool_writes"] for r in valid),
-            "void": sum(r["void"] for r in runs)}
+            "void": sum(r["void"] for r in runs), "errors": sum(r["status"] == "error" for r in runs)}
 
 
 def write_run_page(run):
@@ -84,11 +92,11 @@ def write_run_page(run):
                ("failed build" if c.get("failed_build") else "")
         lines.append(f"| {c['turn']} | {c['start']} | {c['tool']} | {str(c['input']).replace('|', '/').replace(chr(10), ' ')[:140]} | "
                      f"{c.get('duration')} | {c.get('output_bytes')} | {note.strip()} |")
-    lines += ["", "## Tokens per turn", "", "| turn | t (s) | input | cache write | cache read | output | subagent |",
-              "|---|---|---|---|---|---|---|"]
+    lines += ["", "## Tokens per turn", "", "| turn | t (s) | input | cache write | cache read | output | subagent | from |",
+              "|---|---|---|---|---|---|---|---|"]
     for t in trace["turns"]:
         lines.append(f"| {t['turn']} | {t['t']} | {t['input_tokens']} | {t['cache_creation_tokens']} | {t['cache_read_tokens']} | "
-                     f"{t['output_tokens']} | {t['subagent']} |")
+                     f"{t['output_tokens']} | {t['subagent']} | {t.get('usage_from', 'stream')} |")
     files = sorted(os.path.relpath(os.path.join(d, f), run["dir"]) for d, _, fs in os.walk(run["dir"]) for f in fs
                    if f != "README.md")
     lines += ["", "## Files", ""] + [f"- [{f}]({f})" for f in files[:200]]
@@ -101,7 +109,7 @@ def build(batch):
     for run in runs:
         write_run_page(run)
     arms = [a["name"] for a in manifest["config"]["arms"]]
-    models = sorted({(r["model"], r["effort"]) for r in runs})
+    models = sorted({(r["model"], r["effort"]) for r in runs}, key=lambda m: (m[0], m[1] or ""))
     tasks = list(dict.fromkeys(r["task"] for r in runs))
     kinds = {r["task"]: r["kind"] for r in runs}
     groups = collections.defaultdict(list)
@@ -127,6 +135,16 @@ def build(batch):
     peeked = [r["name"] for r in runs if r["facts"].get("task_folder_reads")]
     if peeked:
         out.append(f"- **Warning:** {len(peeked)} run(s) touched benchmark/tasks (references or scorers): {', '.join(peeked)}")
+    for label, values in (("Claude Code versions", {r.get("claude_version") for r in runs}),):
+        if len(values) > 1:
+            out.append(f"- **Warning:** {label} differ between runs: {', '.join(sorted(map(str, values)))}")
+    for model, effort in sorted({(r["model"], r["effort"]) for r in runs}, key=lambda m: (m[0], m[1] or "")):
+        ids = {r.get("resolved_model") for r in runs if r["model"] == model and r["effort"] == effort}
+        if len(ids) > 1:
+            out.append(f"- **Warning:** {model} resolved to more than one model id: {', '.join(sorted(map(str, ids)))}")
+    errors = [r["name"] for r in runs if r["status"] == "error"]
+    if errors:
+        out.append(f"- **Warning:** {len(errors)} run(s) ended in an infrastructure error and are left out of the numbers")
     timed = [r["name"] for r in runs if r["timed_out"]]
     if timed:
         out.append(f"- **Warning:** {len(timed)} run(s) timed out")
@@ -141,29 +159,32 @@ def build(batch):
             for a, b in itertools.combinations(arms, 2):
                 strata = []
                 for t in kind_tasks:
-                    ra = [r for r in groups[(t, model, effort, a)] if not r["void"]]
-                    rb = [r for r in groups[(t, model, effort, b)] if not r["void"]]
+                    ra = counted(groups[(t, model, effort, a)])
+                    rb = counted(groups[(t, model, effort, b)])
                     pa, pb = sum(r["status"] == "pass" for r in ra), sum(r["status"] == "pass" for r in rb)
-                    strata.append((pa, len(ra) - pa, pb, len(rb) - pb))
-                pooled_a = sum(s[0] for s in strata), sum(s[0] + s[1] for s in strata)
-                pooled_b = sum(s[2] for s in strata), sum(s[2] + s[3] for s in strata)
+                    strata.append((pb, len(rb) - pb, pa, len(ra) - pa))
+                pooled_b = sum(s[0] for s in strata), sum(s[0] + s[1] for s in strata)
+                pooled_a = sum(s[2] for s in strata), sum(s[2] + s[3] for s in strata)
                 test = stats.cmh(strata)
-                cost_a = [r["cost_usd"] for t in kind_tasks for r in groups[(t, model, effort, a)] if not r["void"] and r["cost_usd"] is not None]
-                cost_b = [r["cost_usd"] for t in kind_tasks for r in groups[(t, model, effort, b)] if not r["void"] and r["cost_usd"] is not None]
-                wall_a = [r["wall_s"] for t in kind_tasks for r in groups[(t, model, effort, a)] if not r["void"]]
-                wall_b = [r["wall_s"] for t in kind_tasks for r in groups[(t, model, effort, b)] if not r["void"]]
+                cost_a = [r["cost_usd"] for t in kind_tasks for r in counted(groups[(t, model, effort, a)]) if r["cost_usd"] is not None]
+                cost_b = [r["cost_usd"] for t in kind_tasks for r in counted(groups[(t, model, effort, b)]) if r["cost_usd"] is not None]
+                wall_a = [r["wall_s"] for t in kind_tasks for r in counted(groups[(t, model, effort, a)])]
+                wall_b = [r["wall_s"] for t in kind_tasks for r in counted(groups[(t, model, effort, b)])]
                 cost_ci, wall_ci = stats.bootstrap_median_diff(cost_b, cost_a), stats.bootstrap_median_diff(wall_b, wall_a)
                 head = {"model": model, "effort": effort, "kind": kind, "a": a, "b": b, "pass_a": pooled_a, "pass_b": pooled_b,
                         "cmh": test, "median_cost": [median(cost_a), median(cost_b)], "cost_diff_ci": cost_ci,
                         "median_wall": [median(wall_a), median(wall_b)], "wall_diff_ci": wall_ci}
                 summary["headline"].append(head)
-                p_text = "n/a (no variance)" if not test else f"p = {test[2]:.3g} (CMH across {len(kind_tasks)} tasks)"
+                n_runs = pooled_a[1] + pooled_b[1]
+                p_text = "no test (no variance)" if not test else \
+                    f"p = {test[2]:.3g} (CMH across {len(kind_tasks)} tasks, odds ratio {test[0]:.3g}" + \
+                    ("; few runs, so treat as rough)" if n_runs < 20 else ")")
                 ci = lambda x, f: "-" if not x else f"[{f(x[0])}, {f(x[1])}]"
                 out.append(f"- `{b}` vs `{a}`: passed {pooled_b[0]}/{pooled_b[1]} vs {pooled_a[0]}/{pooled_a[1]}, {p_text}; "
                            f"median cost {money(median(cost_b))} vs {money(median(cost_a))} (difference 95% CI {ci(cost_ci, money)}); "
                            f"median time {secs(median(wall_b))} vs {secs(median(wall_a))} ({ci(wall_ci, secs)})")
-            out += ["", "| task | arm | passed (95% CI) | cost | time | tokens | turns | failed builds | discover | library agent | bal tool writes | void |",
-                    "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+            out += ["", "| task | arm | passed (95% CI) | cost | time | tokens | turns | failed builds | discover | library agent | bal tool writes | void | errors |",
+                    "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
             for t in kind_tasks:
                 for arm in arms:
                     cell = groups[(t, model, effort, arm)]
@@ -175,9 +196,10 @@ def build(batch):
                     out.append(f"| {t} | {arm} | {s['passed']}/{s['n']} ({s['wilson'][0]:.2f}-{s['wilson'][1]:.2f}) {links} | "
                                f"{money(s['median_cost'])} | {secs(s['median_wall'])} | {s['median_tokens'] or '-'} | "
                                f"{s['median_turns'] or '-'} | {s['failed_builds']} | {s['discover_calls']} | "
-                               f"{s['library_agent_calls']} | {s['bal_tool_writes']} | {s['void']} |")
+                               f"{s['library_agent_calls']} | {s['bal_tool_writes']} | {s['void']} | {s['errors']} |")
     hand = [r for r in runs if r["status"] != "pass" and not r["void"]]
-    out += ["", "## Read by hand", "", f"{len(hand)} run(s) did not pass. Check each before quoting a number.", ""]
+    hand.sort(key=lambda r: (r["status"] != "error", r["name"]))
+    out += ["", "## Read by hand", "", f"{len(hand)} run(s) did not pass (infrastructure errors first). Check each before quoting a number.", ""]
     for r in hand:
         out.append(f"- [{r['name']}](runs/{r['name']}/README.md): {r['status']}, {r['evidence'][:160]}")
     open(os.path.join(batch, "report.md"), "w").write("\n".join(out) + "\n")

@@ -380,10 +380,14 @@ def main():
     if project is None:
         add("builds", "fail", "no Ballerina.toml")
     else:
-        build = subprocess.run(["bal", "build"], cwd=project, capture_output=True, text=True, timeout=600)
+        try:
+            build = subprocess.run(["bal", "build"], cwd=project, capture_output=True, text=True, timeout=600)
+            build_log, build_ok = build.stdout + build.stderr, build.returncode == 0
+        except subprocess.TimeoutExpired:
+            build_log, build_ok = "bal build timed out after 600 s", False
         jars = glob.glob(os.path.join(project, "target", "bin", "*.jar"))
-        if build.returncode != 0 or not jars:
-            add("builds", "fail", (build.stdout + build.stderr)[-300:])
+        if not build_ok or not jars:
+            add("builds", "fail", build_log[-300:])
         else:
             add("builds", "pass", os.path.basename(jars[0]))
             {"ho-receipts": check_receipts, "ho-shipment-status": check_shipments,

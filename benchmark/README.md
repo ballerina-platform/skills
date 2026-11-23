@@ -43,10 +43,11 @@ The report is written to `benchmark/results/<batch-id>/report.md`. Run `bench.py
 
 ## Arms, models and batches
 
-- **Arm:** `--arm NAME=REF`, where `REF` is a git ref of this repository or a path to a checkout. Add `+no-discover`
-  to run that arm with a `bal` that answers `bal discover` as an unknown command (the skill's fallback path).
-  Each arm is exported as **plugin files only** (`skills`, `hooks`, the manifests, and `agents`/`mcp` for old
-  versions), so the agent can never read this folder's tasks, references or scorers.
+- **Arm:** `--arm NAME=REF`, where `REF` is a git ref of this repository, or a folder written as a path (`./x`,
+  `/x`, `~/x`). Add `+no-discover` to run that arm with a Ballerina home that doesn't have the `bal discover` tool,
+  so `bal discover` answers "unknown command" (the skill's fallback path). Each arm is exported as **plugin files
+  only** (`skills`, `hooks`, the manifests, and `agents`/`mcp` for old versions) and copied into the run's temp folder,
+  so nothing in the plugin path points at this folder's tasks, references or scorers.
 - **Model:** `--model sonnet`, `--model opus:high` (`MODEL:EFFORT`), or any id Claude Code accepts. Repeat the flag
   to compare models; arms are compared within each model.
 - **Batch file:** everything can go in a JSON file (see [`examples/batch.json`](examples/batch.json)); flags override
@@ -72,19 +73,23 @@ The report is written to `benchmark/results/<batch-id>/report.md`. Run `bench.py
 
 1. Before the batch: each model and effort is checked with one cheap call, which also confirms that the API key pays.
    The resolved model id is recorded.
-2. Each run gets a fresh temp folder outside your home directory, its own Claude Code config folder (no user settings,
-   plugins, memory or `CLAUDE.md` reach it), a cold Ballerina home holding only the `bal discover` tool, and an
-   environment with only the variables it needs (other secrets on your machine are not passed).
+2. Each run gets a fresh temp folder outside your home directory, used as the run's `HOME`: its own Claude Code
+   config folder (no user settings, plugins, memory or `CLAUDE.md` reach it), and a cold `~/.ballerina` holding only
+   the `bal discover` tool (or nothing, for `+no-discover`). The environment holds only the variables it needs; other
+   secrets on your machine are not passed.
 3. Claude Code runs with the arm as its only plugin: `--tools Read,Glob,Grep,Skill` for answer tasks,
    `--permission-mode bypassPermissions` for build tasks, and `--max-budget-usd` per run.
-4. The answer is scored, or the project is graded. A run where the skill never loaded from the arm counts as void
-   and is re-run, at most twice.
-5. Everything is kept in `runs/<task>__<arm>__<model>__r<N>/`, and the API key value is removed from every file.
+4. The answer is scored, or the project is graded. A run where the skill never loaded from the arm counts as void,
+   and a run that ended in an API or grader failure counts as an infrastructure error; both are re-run, at most twice,
+   and neither counts toward pass rates. A run that hits its time limit is killed with everything it started.
+5. Everything is kept in `runs/<task>__<arm>__<model>__r<N>/`. The API key, `ANTHROPIC_AUTH_TOKEN`, and credentials
+   inside proxy or `ANTHROPIC_BASE_URL` values are removed from every stored file, also when a run fails.
 
-Arms alternate within each task and repetition, so slow periods or model drift hit every arm alike. A batch stops
-at the first usage-limit or authentication error, and at the budget. Restart a stopped batch with
-`--batch-id <id>`: finished runs are kept, and a restart with a different configuration (arms, tasks, models) is
-refused.
+Every arm runs each task and repetition, and which arm goes first rotates, so slow periods, model drift or a budget
+stop hit every arm alike. A batch stops at the first usage-limit, credit or authentication error, when a run bills
+anything other than the API key, and at the budget. Restart a stopped batch with `--batch-id <id>`: finished runs are
+kept; a restart with a different configuration (arms, tasks, models) or a different Claude Code, Ballerina or resolved
+model version is refused.
 
 ## Results
 
@@ -98,10 +103,10 @@ results/<batch-id>/
     README.md        the run page: metadata, verdict, checks, tool-call trace, tokens per turn, files
     meta.json        task, arm, model, status, evidence, cost, time, tokens, credential source, plugins
     events.jsonl     every stream event with the time it arrived
-    trace.json       turns (tokens) and tool calls (input, duration, output size, failed builds)
+    trace.json       turns with tokens (from the transcripts) and tool calls with timing (from the stream)
     transcripts/     the full Claude Code transcripts, including subagents
     answer.md / score.json        (answer tasks)
-    work/ / checks.json           (build tasks: the project without target/, and the grader's checks)
+    work/ / checks.json / grader.log   (build tasks: the project without target/, the checks, the grader output)
 ```
 
 The report has, per model and task kind:
@@ -113,7 +118,8 @@ The report has, per model and task kind:
 - a **Read by hand** list of every run that did not pass. Scores are automatic: read those runs before quoting a
   number.
 
-Three to five repetitions separate only large differences. The per-task intervals are descriptions, not tests.
+Three to five repetitions separate only large differences. The per-task intervals are descriptions, not tests, and
+the CMH p-value is an approximation that is rough with few runs.
 
 Transcripts contain the prompts, the files the agent read and wrote, and paths on your machine. Don't commit
 `results/` (it is git-ignored).
@@ -125,11 +131,16 @@ wrote. Run them in a container:
 
 ```bash
 docker build -t ballerina-skill-bench benchmark
-docker run --rm -e ANTHROPIC_API_KEY -v "$PWD:/repo" -w /repo ballerina-skill-bench \
-  python3 benchmark/bench.py run --arm main=main --arm new=my-branch --suite build
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ANTHROPIC_API_KEY -v "$PWD:/repo" -w /repo \
+  ballerina-skill-bench python3 benchmark/bench.py run --arm main=main --arm new=my-branch --suite build
 ```
 
-Outside a container, build tasks need `--unsafe-host`. Answer tasks give the agent read-only tools.
+Outside a container, build tasks need `--unsafe-host`. Answer tasks give the agent read-only tools, limited to the
+arm's plugin folder.
+
+A build agent has a shell, so it could look through the file system and find this folder's reference projects. The
+plugin path no longer points there, and the trace counts every tool call that touches `benchmark/tasks`,
+`benchmark/lib`, the grader or the fixtures; the report warns about such runs. Don't trust a run it flags.
 
 ## Cost
 

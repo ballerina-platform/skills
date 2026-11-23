@@ -66,23 +66,25 @@ def score_answer(task, answer):
     return {"status": status, "evidence": str(evidence)}
 
 
-def find_project(root):
-    tomls = [p for p in glob.glob(os.path.join(root, "**", "Ballerina.toml"), recursive=True)
-             if "/target/" not in p and "/.ballerina/" not in p]
-    return os.path.dirname(sorted(tomls, key=len)[0]) if tomls else None
-
-
 def grade_build(task, project_root, env, out_path, transcript=None, timeout_s=900):
-    """Run the grader; pass = every scored check passes."""
+    """Run the grader. pass = every scored check passes; error = the grader itself failed (not the agent)."""
     grader = os.path.join(ROOT, "lib", "grade_ho.py")
     cmd = [sys.executable, "-I", grader, task["grader"], project_root, "--out", out_path]
     if transcript:
         cmd += ["--transcript", transcript]
+    log_path = os.path.join(os.path.dirname(out_path), "grader.log")
     try:
-        subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        pass
-    checks = (json.load(open(out_path)) if os.path.exists(out_path) else {}).get("checks", [])
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout_s)
+        output = proc.stdout + proc.stderr
+    except subprocess.TimeoutExpired as error:
+        output = f"grader timed out after {timeout_s}s\n{error.stdout or ''}{error.stderr or ''}"
+    with open(log_path, "w") as handle:
+        handle.write(output if isinstance(output, str) else output.decode(errors="replace"))
+    if not os.path.exists(out_path):
+        return {"status": "error", "evidence": f"grader produced no checks ({output.strip().splitlines()[-1:] or ['no output']})",
+                "checks": []}
+    with open(out_path) as handle:
+        checks = json.load(handle).get("checks", [])
     scored = [c for c in checks if c.get("scored")]
     failed = [c["check"] for c in scored if c["status"] != "pass"]
     status = "pass" if scored and not failed else "fail"

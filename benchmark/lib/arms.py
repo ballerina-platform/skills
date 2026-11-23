@@ -31,13 +31,25 @@ def parse_cli_arm(text):
     return {"name": name, "ref": ref.removesuffix("+no-discover"), "discover": discover}
 
 
+def is_path(ref):
+    return ref.startswith(("/", "./", "../", "~")) or ref in (".", "..")
+
+
 def resolve(repo, arm):
-    """Pin a git ref to its commit, or a folder to its absolute path."""
+    """Pin a git ref to its commit, or an explicit folder (/, ./, ../, ~) to its absolute path."""
     ref = arm["ref"]
-    if os.path.isdir(ref):
-        return {**arm, "source": "path", "path": os.path.abspath(ref), "sha": git_sha(ref, "HEAD")}
-    sha = git(repo, "rev-parse", "--verify", f"{ref}^{{commit}}").strip()
-    return {**arm, "source": "git", "sha": sha}
+    if is_path(ref):
+        path = os.path.abspath(os.path.expanduser(ref))
+        if not os.path.isdir(os.path.join(path, "skills", "ballerina")):
+            raise SystemExit(f"arm {arm['name']}: {path} has no skills/ballerina")
+        dirty = bool(git_out(path, "status", "--porcelain"))
+        return {**arm, "source": "path", "path": path, "sha": git_sha(path, "HEAD"), "dirty": dirty}
+    try:
+        sha = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip()
+    except subprocess.CalledProcessError:
+        raise SystemExit(f"arm {arm['name']}: {ref!r} is not a branch, tag or commit in {repo} "
+                         "(use ./path for a folder)") from None
+    return {**arm, "source": "git", "sha": sha, "dirty": False}
 
 
 def export(repo, arm, dest):
@@ -71,8 +83,12 @@ def git(repo, *args):
     return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True).stdout
 
 
-def git_sha(path, ref):
+def git_out(path, *args):
     try:
-        return git(path, "rev-parse", ref).strip()
+        return git(path, *args).strip()
     except (subprocess.CalledProcessError, FileNotFoundError):
-        return None
+        return ""
+
+
+def git_sha(path, ref):
+    return git_out(path, "rev-parse", ref) or None
