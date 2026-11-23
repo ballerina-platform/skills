@@ -1,0 +1,187 @@
+# Copyright (c) 2026, WSO2 LLC. (https://www.wso2.com).
+#
+# WSO2 LLC. licenses this file to you under the Apache License,
+# Version 2.0 (the "License"); you may not use this file except
+# in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied. See the License for the
+# specific language governing permissions and limitations
+# under the License.
+"""Unit tests that need no model and no Ballerina: scorers, statistics, scrubbing, config, traces, arms, runner."""
+import json, os, subprocess, sys, tempfile, unittest
+from types import SimpleNamespace
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from lib import arms, config, report, runner, scrub, stats, tasks, trace  # noqa: E402
+
+
+def read(path, errors=None):
+    with open(path, errors=errors) as handle:
+        return handle.read()
+
+
+class Scorers(unittest.TestCase):
+    def test_answer_fixtures_calibrate(self):
+        checked, problems = tasks.calibrate(("answer",))
+        self.assertGreater(checked, 30)
+        self.assertEqual(problems, [])
+
+    def test_every_task_has_metadata(self):
+        for task in tasks.all_tasks().values():
+            self.assertIn(task["kind"], ("answer", "build"))
+            self.assertTrue(task["prompt"].strip())
+            self.assertTrue(task.get("ballerina"))
+
+    def test_suites_name_real_tasks(self):
+        names = set(tasks.all_tasks())
+        for suite in os.listdir(tasks.SUITES):
+            self.assertLessEqual(set(tasks.suite(suite[:-5])), names, suite)
+
+
+class Stats(unittest.TestCase):
+    def test_wilson_bounds(self):
+        lo, hi = stats.wilson(5, 5)
+        self.assertAlmostEqual(lo, 0.566, places=2)
+        self.assertEqual(hi, 1.0)
+        self.assertEqual(stats.wilson(0, 0), (0.0, 0.0))
+
+    def test_cmh_detects_a_consistent_difference_and_not_noise(self):
+        strong = stats.cmh([(5, 0, 0, 5)] * 4)
+        self.assertLess(strong[2], 0.001)
+        same = stats.cmh([(3, 2, 3, 2)] * 4)
+        self.assertGreater(same[2], 0.5)
+        self.assertIsNone(stats.cmh([(5, 0, 5, 0)]))
+
+    def test_bootstrap_interval_covers_the_difference(self):
+        lo, hi = stats.bootstrap_median_diff([1, 1.1, 0.9, 1.2, 1.0], [2, 2.1, 1.9, 2.2, 2.0])
+        self.assertTrue(lo <= -0.8 and hi >= -1.2 and hi < 0)
+
+
+class Scrub(unittest.TestCase):
+    def test_key_never_survives_in_stored_files(self):
+        key = "sk-ant-test-" + "x" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "transcripts", "a"))
+            for rel in ("events.jsonl", "transcripts/a/s.jsonl", "work/env.txt"):
+                path = os.path.join(tmp, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").write(f'{{"out": "ANTHROPIC_API_KEY={key}"}}\n')
+            self.assertEqual(scrub.scrub_tree(tmp, scrub.secrets({"ANTHROPIC_API_KEY": key})), 3)
+            for folder, _, files in os.walk(tmp):
+                for name in files:
+                    self.assertNotIn(key, read(os.path.join(folder, name)))
+
+
+class Config(unittest.TestCase):
+    def cli(self, **kw):
+        base = dict(suite=None, task=None, arm=None, model=None, reps=None, budget=None, name=None)
+        base.update(kw)
+        return SimpleNamespace(**base)
+
+    def test_cli_overrides_and_parsing(self):
+        cfg = config.load(None, self.cli(arm=["a=main", "b=dev+no-discover"], model=["sonnet", "opus:high"], reps=2))
+        self.assertEqual([a["discover"] for a in cfg["arms"]], [True, False])
+        self.assertEqual(cfg["models"][1], {"id": "opus", "effort": "high"})
+        self.assertEqual(cfg["reps"], {"answer": 2, "build": 2})
+        self.assertEqual(cfg["suites"], ["quick"])
+
+    def test_hash_ignores_reps_and_budget_but_not_arms(self):
+        base = {"task_ids": ["x"], "models": [{"id": "sonnet", "effort": None}], "discover_version": "0.1.0",
+                "task_set_version": "1", "timeouts_s": {}, "arms": [{"name": "a", "sha": "1", "discover": True}],
+                "reps": {"answer": 5}, "budget_usd": 1}
+        other = dict(base, reps={"answer": 9}, budget_usd=99)
+        self.assertEqual(config.config_hash(base), config.config_hash(other))
+        moved = dict(base, arms=[{"name": "a", "sha": "2", "discover": True}])
+        self.assertNotEqual(config.config_hash(base), config.config_hash(moved))
+
+
+class Trace(unittest.TestCase):
+    def test_tool_calls_get_durations_and_turn_tokens(self):
+        events = [
+            {"t": 0.1, "e": {"type": "system", "subtype": "init", "apiKeySource": "ANTHROPIC_API_KEY"}},
+            {"t": 1.0, "e": {"type": "assistant", "message": {"usage": {"input_tokens": 5, "output_tokens": 7},
+                             "content": [{"type": "tool_use", "id": "u1", "name": "Bash",
+                                          "input": {"command": "bal discover package ballerinax/kafka"}}]}}},
+            {"t": 2.5, "e": {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "u1",
+                             "content": "error: compilation contains errors"}]}}},
+        ]
+        built = trace.build(events)
+        self.assertEqual(built["tool_calls"][0]["duration"], 1.5)
+        self.assertTrue(built["tool_calls"][0]["failed_build"])
+        self.assertEqual(built["turns"][0]["output_tokens"], 7)
+        facts = trace.facts(built)
+        self.assertEqual((facts["discover_calls"], facts["failed_builds"]), (1, 1))
+
+
+class Arms(unittest.TestCase):
+    def test_export_holds_only_plugin_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "repo")
+            for rel in ("skills/ballerina/SKILL.md", "hooks/hooks.json", "benchmark/tasks/secret.md", "README.md"):
+                path = os.path.join(repo, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").write("x")
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            subprocess.run(["git", "-C", repo, "add", "-A"], check=True)
+            subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+            arm = arms.resolve(repo, {"name": "a", "ref": "HEAD", "discover": True})
+            out = arms.export(repo, arm, os.path.join(tmp, "arm"))
+            self.assertTrue(os.path.exists(os.path.join(out, "skills", "ballerina", "SKILL.md")))
+            self.assertFalse(os.path.exists(os.path.join(out, "benchmark")))
+            self.assertFalse(os.path.exists(os.path.join(out, "README.md")))
+
+
+class Runner(unittest.TestCase):
+    def test_matrix_alternates_arms_and_respects_reps(self):
+        resolved = {"reps": {"answer": 2, "build": 1}, "models": [{"id": "m", "effort": None}],
+                    "arms": [{"name": "a"}, {"name": "b"}]}
+        task_list = [{"id": "x", "kind": "answer"}, {"id": "y", "kind": "build"}]
+        names = [runner.run_name(e) for e in runner.matrix(resolved, task_list)]
+        self.assertEqual(names, ["x__a__m__r1", "x__b__m__r1", "y__a__m__r1", "y__b__m__r1", "x__a__m__r2", "x__b__m__r2"])
+
+    def test_report_on_a_fake_batch(self):
+        with tempfile.TemporaryDirectory() as batch:
+            json.dump({"batch_id": "t", "config_hash": "h", "task_set_version": "1", "started": "now",
+                       "versions": {}, "resolved_models": {}, "config": {"arms": [{"name": "a", "ref": "r", "discover": True},
+                                                                                  {"name": "b", "ref": "s", "discover": True}]}},
+                      open(os.path.join(batch, "manifest.json"), "w"))
+            for arm, status in (("a", "fail"), ("b", "pass")):
+                d = os.path.join(batch, "runs", f"x__{arm}__m__r1")
+                os.makedirs(d)
+                json.dump({"task": "x", "kind": "answer", "arm": arm, "model": "m", "effort": None, "rep": 1, "void": False,
+                           "status": status, "evidence": "e", "cost_usd": 0.1, "wall_s": 10, "turns": 3,
+                           "tokens": {"input_tokens": 1}, "facts": {"failed_builds": 0, "discover_calls": 0,
+                           "library_agent_calls": 0, "bal_tool_writes": 0}, "plugins": ["ballerina"], "extra_plugins": [],
+                           "api_key_source": "ANTHROPIC_API_KEY", "timed_out": False}, open(os.path.join(d, "meta.json"), "w"))
+            text = open(report.build(batch)).read()
+            self.assertIn("Read by hand", text)
+            self.assertTrue(os.path.exists(os.path.join(batch, "runs", "x__a__m__r1", "README.md")))
+
+
+class Publishable(unittest.TestCase):
+    def test_no_host_paths_user_names_or_customer_words(self):
+        bad = []
+        for folder, _, files in os.walk(ROOT):
+            if "results" in folder.split(os.sep) or "__pycache__" in folder:
+                continue
+            for name in files:
+                path = os.path.join(folder, name)
+                if name.endswith(".pyc") or name == "test_benchmark.py":
+                    continue
+                text = read(path, errors="ignore")
+                for word in ("/Users/", "/home/", "prospect", "iFlow"):
+                    if word in text:
+                        bad.append(f"{os.path.relpath(path, ROOT)}: {word}")
+        self.assertEqual(bad, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

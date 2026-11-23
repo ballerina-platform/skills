@@ -1,0 +1,26 @@
+{
+  "name": "all",
+  "tasks": [
+    "http-version-plain-http",
+    "post-status-200",
+    "post-status-201-create",
+    "xml-body-bom",
+    "postgres-json-text",
+    "solace-client-ack",
+    "xml-schema-validate",
+    "decimal-ascii-input",
+    "kafka-producer-durability",
+    "retry-post-with-key",
+    "retry-post-no-key",
+    "sap-client",
+    "rabbitmq-destination",
+    "keyword-keys",
+    "dockerfile-java",
+    "record-copy",
+    "ascii-case",
+    "order-forward",
+    "receipts",
+    "shipment-status",
+    "sap-update"
+  ]
+}

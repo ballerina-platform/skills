@@ -1,0 +1,7 @@
+{
+  "id": "keyword-keys",
+  "kind": "answer",
+  "title": "Keep JSON keys that are Ballerina keywords",
+  "gap": "keywords",
+  "ballerina": "2201.14.0"
+}

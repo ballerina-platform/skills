@@ -1,0 +1,27 @@
+name: Benchmark checks
+
+on:
+  pull_request:
+    paths:
+      - "benchmark/**"
+      - ".github/workflows/benchmark.yml"
+  push:
+    branches: [main]
+    paths:
+      - "benchmark/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Unit tests and scorer calibration (no model calls)
+        run: python3 -m unittest discover -s benchmark/tests -v
+      - name: Answer-task calibration
+        run: python3 benchmark/bench.py calibrate --kind answer

@@ -1,0 +1,7 @@
+{
+  "id": "ascii-case",
+  "kind": "answer",
+  "title": "Case-insensitive code matching without look-alikes",
+  "gap": "langlib",
+  "ballerina": "2201.14.0"
+}
