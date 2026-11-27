@@ -14,7 +14,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """Unit tests that need no model and no Ballerina: scorers, statistics, scrubbing, config, traces, arms, runner."""
-import json, os, subprocess, sys, tempfile, unittest
+import json, os, shutil, subprocess, sys, tempfile, unittest
 from types import SimpleNamespace
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -136,14 +136,70 @@ class FakeAgent(unittest.TestCase):
         self.assertLess(time.monotonic() - start, 15)
         self.assertTrue(meta["timed_out"])
 
-    def test_overloaded_api_is_an_infrastructure_error(self):
-        _, meta = self.execute("overloaded")
-        self.assertEqual(meta["status"], "error")
+    def test_limits_and_outages_are_waited_out(self):
+        for mode in ("ratelimit", "overloaded", "offline"):
+            _, meta = self.execute(mode)
+            self.assertEqual(meta["status"], "wait", mode)
 
-    def test_rate_limit_and_subscription_stop_the_batch(self):
-        for mode in ("ratelimit", "subscription"):
-            with self.assertRaises(runner.agent.StopBatch):
-                self.execute(mode)
+    def test_subscription_stops_the_batch(self):
+        with self.assertRaises(runner.agent.StopBatch):
+            self.execute("subscription")
+
+
+class WaitAndPause(unittest.TestCase):
+    """runner.run_entry with a stubbed run, network check and wait: no model calls, no sleeping."""
+
+    def setUp(self):
+        self.batch = tempfile.mkdtemp()
+        self.run_dir = os.path.join(self.batch, "runs", "t__a__m__r1")
+        self.holds = []
+        self.saved = (runner.online, runner.hold, runner.MAX_WAIT_S)
+        runner.online = lambda: True
+        runner.hold = lambda batch, why, seconds: self.holds.append((why, seconds))
+
+    def tearDown(self):
+        runner.online, runner.hold, runner.MAX_WAIT_S = self.saved
+        shutil.rmtree(self.batch, ignore_errors=True)
+
+    def runs(self, *statuses):
+        queue = list(statuses)
+
+        def run_once(attempt):
+            os.makedirs(self.run_dir, exist_ok=True)
+            status = queue.pop(0)
+            return {"status": status, "void": False, "evidence": status, "cost_usd": 0.01, "attempt": attempt}
+        return run_once
+
+    def test_a_limit_is_waited_out_without_using_an_attempt(self):
+        meta, cost = runner.run_entry(self.batch, self.run_dir, self.runs("wait", "wait", "pass"))
+        self.assertEqual((meta["status"], meta["attempt"]), ("pass", 1))
+        self.assertEqual([seconds for _, seconds in self.holds], [60, 120])
+        self.assertTrue(os.path.isdir(self.run_dir + ".void-wait2"))
+        self.assertAlmostEqual(cost, 0.03)
+
+    def test_after_a_wait_no_run_starts_until_the_network_is_back(self):
+        states = [False, True]
+        runner.online = lambda: states.pop(0)
+        meta, _ = runner.run_entry(self.batch, self.run_dir, self.runs("wait", "pass"))
+        self.assertEqual(meta["status"], "pass")
+        self.assertEqual(len(self.holds), 2)
+        self.assertIn("can't be reached", self.holds[1][0])
+
+    def test_errors_are_still_re_run_twice_at_most(self):
+        meta, _ = runner.run_entry(self.batch, self.run_dir, self.runs("error", "error", "error"))
+        self.assertEqual((meta["status"], meta["attempt"]), ("error", 3))
+
+    def test_a_limit_that_never_lifts_stops_the_batch(self):
+        runner.MAX_WAIT_S = 100
+        with self.assertRaises(runner.agent.StopBatch):
+            runner.run_entry(self.batch, self.run_dir, self.runs(*["wait"] * 5))
+
+    def test_a_pause_request_stops_before_the_next_run_and_ends_a_wait(self):
+        open(os.path.join(self.batch, runner.PAUSE), "w").close()
+        with self.assertRaises(runner.Paused):
+            runner.run_entry(self.batch, self.run_dir, self.runs())
+        with self.assertRaises(runner.Paused):
+            self.saved[1](self.batch, "a limit", 600)
 
 
 class Config(unittest.TestCase):

@@ -86,10 +86,24 @@ The report is written to `benchmark/results/<batch-id>/report.md`. Run `bench.py
    inside proxy or `ANTHROPIC_BASE_URL` values are removed from every stored file, also when a run fails.
 
 Every arm runs each task and repetition, and which arm goes first rotates, so slow periods, model drift or a budget
-stop hit every arm alike. A batch stops at the first usage-limit, credit or authentication error, when a run bills
-anything other than the API key, and at the budget. Restart a stopped batch with `--batch-id <id>`: finished runs are
-kept; a restart with a different configuration (arms, tasks, models) or a different Claude Code, Ballerina or resolved
-model version is refused.
+stop hit every arm alike.
+
+A batch waits instead of failing when the API answers with a rate, usage or credit limit or is overloaded, when the
+Anthropic API or Ballerina Central can't be reached, and when the machine slept during a run (a run's wall time and
+its monotonic time differ). It sets that attempt aside, waits 1 minute, then twice as long each time up to 15 minutes,
+and runs it again; these attempts don't count toward the two re-runs. A batch stops on an authentication error, when
+a run bills anything other than the API key, at the budget, and after waiting 12 hours for one run.
+
+## Pausing and resuming
+
+```bash
+python3 benchmark/bench.py pause benchmark/results/<batch-id>    # stops after the current run, or during a wait
+python3 benchmark/bench.py resume benchmark/results/<batch-id>   # add --unsafe-host for build tasks outside a container
+```
+
+`resume` continues a paused or stopped batch with the configuration and arm commits it started with, even if the
+branches have moved since; finished runs are kept. Ctrl-C stops at once, and the interrupted run is run again on
+resume. A resume with a different Claude Code, Ballerina or resolved model version is refused: start a new batch.
 
 ## Results
 

@@ -20,12 +20,14 @@ ANSWER_TOOLS = "Read,Glob,Grep,Skill"
 ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM", "SHELL", "JAVA_HOME",
              "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
              "http_proxy", "https_proxy", "no_proxy")
-STOP_WORDS = ("usage limit", "rate limit", "credit balance", "quota", "spend limit")
+LIMIT_WORDS = ("usage limit", "rate limit", "credit balance", "quota", "spend limit", "overloaded")
+NETWORK_WORDS = ("can't reach", "cannot reach", "unable to connect", "connection", "network", "enotfound", "econnreset", "econnrefused",
+                 "etimedout", "fetch failed", "socket hang up")
 AUTH_WORDS = ("invalid x-api-key", "invalid api key", "authentication", "unauthorized", "permission denied")
 
 
 class StopBatch(Exception):
-    """A condition that makes every later run meaningless (usage limit, credit, auth)."""
+    """A condition that makes every later run meaningless (authentication, the wrong billing, a limit that never lifts)."""
 
 
 def run_env(extra, drop=()):
@@ -104,7 +106,7 @@ def init_event(events):
 
 
 def classify(result, init, timed_out):
-    """('ok', None) | ('budget', why) | ('infra', why). Raises StopBatch for limit, credit and auth errors."""
+    """('ok', None) | ('budget', why) | ('infra', why) | ('wait', why) for a limit or an outage. Raises StopBatch for auth."""
     source = init.get("apiKeySource")
     if init and source != "ANTHROPIC_API_KEY":
         raise StopBatch(f"Claude Code billed {source!r}, not ANTHROPIC_API_KEY")
@@ -118,10 +120,12 @@ def classify(result, init, timed_out):
         return "budget", "per-run budget reached"
     if not result.get("is_error"):
         return "ok", None
-    if status == 429 or any(w in text for w in STOP_WORDS):
-        raise StopBatch(f"usage or credit limit: {text[:200]}")
+    if status in (429, 529) or any(w in text for w in LIMIT_WORDS):
+        return "wait", f"API limit: {text[:160]}"
     if status in (401, 403) or any(w in text for w in AUTH_WORDS):
         raise StopBatch(f"authentication failed: {text[:200]}")
+    if any(w in text for w in NETWORK_WORDS):
+        return "wait", f"network: {text[:160]}"
     return "infra", f"API error {status}: {text[:160]}"
 
 

@@ -14,7 +14,7 @@
 # KIND, either express or implied. See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""A stand-in for the claude CLI in tests. The prompt picks the behaviour: MODE:<pass|void|silent|ratelimit|overloaded|subscription>."""
+"""A stand-in for the claude CLI in tests. The prompt picks the behaviour: MODE:<pass|void|silent|ratelimit|overloaded|offline|subscription>."""
 import json, os, sys, time
 
 args = sys.argv[1:]
@@ -40,6 +40,8 @@ emit({"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", 
 answer = "`main.bal`\n```ballerina\nfinal http:Client inventoryClient = check new (inventoryUrl, httpVersion = http:HTTP_1_1);\n```\n"
 if mode == "ratelimit":
     emit({"type": "result", "is_error": True, "api_error_status": 429, "result": "rate limit"})
+elif mode == "offline":
+    emit({"type": "result", "is_error": True, "result": "API Error: Unable to connect to API (ConnectionRefused)"})
 elif mode == "overloaded":
     emit({"type": "result", "is_error": True, "api_error_status": 529, "result": "Overloaded"})
 else:

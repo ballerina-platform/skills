@@ -14,9 +14,18 @@
 # specific language governing permissions and limitations
 # under the License.
 """Run a batch: every task x model x arm x repetition, restartable, within a budget."""
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import glob, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
 
 from lib import agent, arms as arms_lib, ballerina, config as config_lib, scrub, tasks as tasks_lib, trace as trace_lib
+
+
+PAUSE = "PAUSE"
+PROBES = ("https://api.anthropic.com", "https://central.ballerina.io")
+MAX_WAIT_S = 12 * 3600
+
+
+class Paused(Exception):
+    """bench.py pause was run for this batch."""
 
 
 def log(message):
@@ -53,6 +62,63 @@ def in_container():
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
+
+
+def online():
+    """True when the Anthropic API and Ballerina Central both answer."""
+    for url in PROBES:
+        try:
+            urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=10)
+        except urllib.error.HTTPError:
+            pass
+        except (urllib.error.URLError, OSError):
+            return False
+    return True
+
+
+def hold(batch, why, seconds):
+    """Wait out a limit or an outage, in steps, so that a pause request ends the wait."""
+    log(f"    waiting {max(1, seconds // 60)} min: {why} (to stop: bench.py pause {batch})")
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if os.path.exists(os.path.join(batch, PAUSE)):
+            raise Paused()
+        time.sleep(min(10, max(0, end - time.monotonic())))
+
+
+def set_aside(run_dir, suffix):
+    shutil.rmtree(run_dir + suffix, ignore_errors=True)
+    os.replace(run_dir, run_dir + suffix)
+
+
+def run_entry(batch, run_dir, run_once):
+    """One matrix entry. Voids and infrastructure errors are re-run twice at most; limits, outages and machine sleep
+    are waited out (backing off to 15 min, 12 h at most) and don't count as attempts. Returns (meta, cost)."""
+    attempt, delay, held, cost, waiting = 1, 60, 0, 0.0, False
+    while True:
+        if os.path.exists(os.path.join(batch, PAUSE)):
+            raise Paused()
+        if not waiting or online():
+            meta = run_once(attempt)
+            cost += meta.get("cost_usd") or 0
+            if meta["status"] != "wait":
+                if (meta["void"] or meta["status"] == "error") and attempt < 3:
+                    set_aside(run_dir, f".void{attempt}")
+                    log(f"    {'void (skill not loaded from the arm)' if meta['void'] else 'infrastructure error'}: "
+                        f"{meta['evidence'][:80]}; re-running")
+                    attempt += 1
+                    continue
+                return meta, cost
+            why = meta["evidence"]
+            set_aside(run_dir, f".void-wait{len(glob.glob(glob.escape(run_dir) + '.void-wait*')) + 1}")
+        else:
+            why = "the Anthropic API or Ballerina Central can't be reached"
+        waiting = True
+        if held >= MAX_WAIT_S:
+            raise agent.StopBatch(f"still waiting after {held // 3600} h: {why}")
+        hold(batch, why, delay)
+        held += delay
+        delay = min(delay * 2, 900)
 
 
 def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=False):
@@ -146,23 +212,17 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
             if spent >= resolved["budget_usd"]:
                 log(f"budget ${resolved['budget_usd']:.2f} reached (spent ${spent:.2f}); stopping")
                 break
-            for attempt in (1, 2, 3):
-                meta = execute(entry, run_dir, attempt, arm_dirs[entry["arm"]["name"]], templates[entry["arm"]["discover"]],
-                               resolved, models[(entry["model"]["id"], entry["model"]["effort"])], secrets, claude_version)
-                spent += meta.get("cost_usd") or 0
-                retry = meta["void"] or meta["status"] == "error"
-                if retry and attempt < 3:
-                    void_dir = f"{run_dir}.void{attempt}"
-                    shutil.rmtree(void_dir, ignore_errors=True)
-                    os.replace(run_dir, void_dir)
-                    log(f"    {'void (skill not loaded from the arm)' if meta['void'] else 'infrastructure error'}: "
-                        f"{meta['evidence'][:80]}; re-running")
-                    continue
-                break
+            meta, cost = run_entry(batch, run_dir, lambda attempt: execute(
+                entry, run_dir, attempt, arm_dirs[entry["arm"]["name"]], templates[entry["arm"]["discover"]],
+                resolved, models[(entry["model"]["id"], entry["model"]["effort"])], secrets, claude_version))
+            spent += cost
             log(f"{index}/{len(entries)} {name}: {meta['status']}{' (void)' if meta['void'] else ''} "
                 f"${meta.get('cost_usd') or 0:.3f} {meta.get('wall_s') or 0:.0f}s  {meta.get('evidence', '')[:80]}")
+    except Paused:
+        log(f"paused; finished runs are kept. Continue with: bench.py resume {batch}")
+        return batch
     except agent.StopBatch as stop:
-        log(f"STOP: {stop}. Finished runs are kept; restart with --batch-id {batch_id} once it is fixed.")
+        log(f"STOP: {stop}. Finished runs are kept; continue with: bench.py resume {batch} once it is fixed.")
         return batch
     log(f"done: {batch}  (spent ${spent:.2f}); run: bench.py report {batch}")
     return batch
@@ -183,7 +243,7 @@ def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_mo
         # bal (Java) takes its home from the user record, not $HOME, so it needs BALLERINA_HOME_DIR as well.
         env = agent.run_env({"HOME": home, "BALLERINA_HOME_DIR": os.path.join(home, ".ballerina"), "BAL_DISCOVER_CACHE_DIR": cache})
         started = time.strftime("%Y-%m-%dT%H:%M:%S")
-        clock = time.monotonic()
+        clock, wall_clock = time.monotonic(), time.time()
         result, events = agent.run_claude(task["prompt"], arm_dir, model["id"], model["effort"], kind, work, config_dir,
                                           env, run_dir, resolved["timeouts_s"][kind], resolved["run_budget_usd"].get(kind))
         wall = round(time.monotonic() - clock, 1)
@@ -199,8 +259,8 @@ def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_mo
         facts = trace_lib.facts(trace)
         with open(os.path.join(run_dir, "trace.json"), "w") as handle:
             json.dump({**trace, "facts": facts}, handle, indent=1)
-        if outcome == "infra":
-            verdict = {"status": "error", "evidence": why}
+        if outcome in ("infra", "wait"):
+            verdict = {"status": "error" if outcome == "infra" else "wait", "evidence": why}
         elif kind == "answer":
             answer = (result or {}).get("result") or ""
             with open(os.path.join(run_dir, "answer.md"), "w") as handle:
@@ -217,6 +277,12 @@ def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_mo
                                             task.get("timeout_s", 900))
             shutil.copytree(work, os.path.join(run_dir, "work"),
                             ignore=shutil.ignore_patterns("target", ".ballerina", "node_modules"))
+        # The monotonic clock stops while the machine sleeps; the wall clock doesn't.
+        slept = (time.time() - wall_clock) - (time.monotonic() - clock)
+        if slept > 60:
+            verdict = {"status": "wait", "evidence": f"the machine slept for {slept / 60:.0f} min during the run"}
+        elif kind == "build" and verdict["status"] not in ("pass", "wait") and not online():
+            verdict = {"status": "wait", "evidence": "the network went down during the run"}
         if outcome == "budget" and verdict["status"] != "pass":
             verdict["evidence"] = f"{why}; {verdict['evidence']}"
         if timed_out and verdict["status"] != "pass":
