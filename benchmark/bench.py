@@ -53,6 +53,7 @@ def main():
     pause.add_argument("batch")
     resume = sub.add_parser("resume", help="continue a paused or stopped batch with its recorded configuration")
     resume.add_argument("batch")
+    resume.add_argument("--budget", type=float, help="a new budget in USD for the whole batch")
     resume.add_argument("--unsafe-host", action="store_true", help="allow build tasks outside a container")
     rep = sub.add_parser("report", help="write report.md, summary.json and run pages for a batch")
     rep.add_argument("batch")
@@ -77,11 +78,7 @@ def main():
             open(pause_file, "w").close()
             print(f"the batch stops after its current run; continue with: bench.py resume {batch}")
             return
-        if os.path.exists(pause_file):
-            os.remove(pause_file)
-        config = json.load(open(manifest_path))["config"]
-        # Pin git arms to the commits the batch started with, so a moved branch doesn't block the resume.
-        config["arms"] = [dict(a, ref=a["sha"]) if a["source"] == "git" else a for a in config["arms"]]
+        config = config_lib.for_resume(json.load(open(manifest_path))["config"], args.budget)
         if runner.run_batch(config, os.path.dirname(batch), os.path.basename(batch), unsafe_host=args.unsafe_host):
             print(report.build(batch))
     elif args.command == "report":

@@ -171,7 +171,7 @@ class WaitAndPause(unittest.TestCase):
         return run_once
 
     def test_a_limit_is_waited_out_without_using_an_attempt(self):
-        meta, cost = runner.run_entry(self.batch, self.run_dir, self.runs("wait", "wait", "pass"))
+        meta, cost = runner.run_entry(self.batch, self.run_dir, self.runs("wait", "wait", "pass"), 100)
         self.assertEqual((meta["status"], meta["attempt"]), ("pass", 1))
         self.assertEqual([seconds for _, seconds in self.holds], [60, 120])
         self.assertTrue(os.path.isdir(self.run_dir + ".void-wait2"))
@@ -180,26 +180,66 @@ class WaitAndPause(unittest.TestCase):
     def test_after_a_wait_no_run_starts_until_the_network_is_back(self):
         states = [False, True]
         runner.online = lambda: states.pop(0)
-        meta, _ = runner.run_entry(self.batch, self.run_dir, self.runs("wait", "pass"))
+        meta, _ = runner.run_entry(self.batch, self.run_dir, self.runs("wait", "pass"), 100)
         self.assertEqual(meta["status"], "pass")
         self.assertEqual(len(self.holds), 2)
         self.assertIn("can't be reached", self.holds[1][0])
 
     def test_errors_are_still_re_run_twice_at_most(self):
-        meta, _ = runner.run_entry(self.batch, self.run_dir, self.runs("error", "error", "error"))
+        meta, _ = runner.run_entry(self.batch, self.run_dir, self.runs("error", "error", "error"), 100)
         self.assertEqual((meta["status"], meta["attempt"]), ("error", 3))
 
     def test_a_limit_that_never_lifts_stops_the_batch(self):
         runner.MAX_WAIT_S = 100
         with self.assertRaises(runner.agent.StopBatch):
-            runner.run_entry(self.batch, self.run_dir, self.runs(*["wait"] * 5))
+            runner.run_entry(self.batch, self.run_dir, self.runs(*["wait"] * 5), 100)
 
     def test_a_pause_request_stops_before_the_next_run_and_ends_a_wait(self):
         open(os.path.join(self.batch, runner.PAUSE), "w").close()
         with self.assertRaises(runner.Paused):
-            runner.run_entry(self.batch, self.run_dir, self.runs())
+            runner.run_entry(self.batch, self.run_dir, self.runs(), 100)
         with self.assertRaises(runner.Paused):
             self.saved[1](self.batch, "a limit", 600)
+
+    def test_waits_stop_at_the_budget(self):
+        with self.assertRaises(runner.agent.StopBatch):
+            runner.run_entry(self.batch, self.run_dir, self.runs(*["wait"] * 5), 0.015)
+        self.assertEqual(len(self.holds), 2)
+
+    def test_a_second_process_cannot_run_the_same_batch(self):
+        held = runner.lock(self.batch)
+        with self.assertRaises(SystemExit):
+            runner.lock(self.batch)
+        held.close()
+        runner.lock(self.batch).close()
+
+    def test_set_aside_attempts_are_numbered_past_earlier_ones_and_waits_are_not_finished(self):
+        for kind in ("void-wait", "void", "void"):
+            os.makedirs(self.run_dir)
+            runner.set_aside(self.run_dir, kind)
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.run_dir))),
+                         ["t__a__m__r1.void-wait1", "t__a__m__r1.void1", "t__a__m__r1.void2"])
+        os.makedirs(self.run_dir)
+        json.dump({"status": "wait"}, open(os.path.join(self.run_dir, "meta.json"), "w"))
+        self.assertFalse(runner.finished(self.run_dir))
+
+
+class Classify(unittest.TestCase):
+    def outcome(self, status, text):
+        try:
+            return runner.agent.classify({"is_error": True, "api_error_status": status, "result": text},
+                                         {"apiKeySource": "ANTHROPIC_API_KEY"}, False)[0]
+        except runner.agent.StopBatch:
+            return "stop"
+
+    def test_permanent_errors_are_not_waited_out(self):
+        self.assertEqual(self.outcome(401, "quota exceeded for this key"), "stop")
+        self.assertEqual(self.outcome(400, "connection pool exhausted, prompt is too long"), "infra")
+        self.assertEqual(self.outcome(None, "the http:Client connection failed"), "infra")
+
+    def test_limits_and_outages_are_waited_out(self):
+        self.assertEqual(self.outcome(429, "rate limited"), "wait")
+        self.assertEqual(self.outcome(None, "API error: can't reach the API server - check your internet"), "wait")
 
 
 class Config(unittest.TestCase):
@@ -214,6 +254,13 @@ class Config(unittest.TestCase):
         self.assertEqual(cfg["models"][1], {"id": "opus", "effort": "high"})
         self.assertEqual(cfg["reps"], {"answer": 2, "build": 2})
         self.assertEqual(cfg["suites"], ["quick"])
+
+    def test_resume_pins_git_arms_to_commits_and_folder_arms_to_paths(self):
+        recorded = {"arms": [{"name": "a", "ref": "main", "source": "git", "sha": "abc"},
+                             {"name": "b", "ref": "./p", "source": "path", "path": "/abs/p", "sha": "def"}], "budget_usd": 5}
+        cfg = config.for_resume(recorded, 9)
+        self.assertEqual([a["ref"] for a in cfg["arms"]], ["abc", "/abs/p"])
+        self.assertEqual((cfg["budget_usd"], config.for_resume(recorded)["budget_usd"]), (9, 5))
 
     def test_hash_ignores_reps_and_budget_but_not_arms(self):
         base = {"task_ids": ["x"], "models": [{"id": "sonnet", "effort": None}], "discover_version": "0.1.0",
@@ -283,8 +330,13 @@ class Runner(unittest.TestCase):
                            "tokens": {"input_tokens": 1}, "facts": {"failed_builds": 0, "discover_calls": 0,
                            "library_agent_calls": 0, "bal_tool_writes": 0}, "plugins": ["ballerina"], "extra_plugins": [],
                            "api_key_source": "ANTHROPIC_API_KEY", "timed_out": False}, open(os.path.join(d, "meta.json"), "w"))
+            wait = os.path.join(batch, "runs", "x__a__m__r1.void-wait1")
+            os.makedirs(wait)
+            json.dump({"status": "wait", "cost_usd": 0.05}, open(os.path.join(wait, "meta.json"), "w"))
             text = open(report.build(batch)).read()
             self.assertIn("Read by hand", text)
+            self.assertIn("0 void attempts re-run, 1 attempts re-run after a limit, outage or sleep; cost $0.20 for kept "
+                          "runs, $0.25 in total", text)
             self.assertTrue(os.path.exists(os.path.join(batch, "runs", "x__a__m__r1", "README.md")))
 
 

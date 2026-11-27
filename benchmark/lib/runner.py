@@ -14,13 +14,12 @@
 # specific language governing permissions and limitations
 # under the License.
 """Run a batch: every task x model x arm x repetition, restartable, within a budget."""
-import glob, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import fcntl, glob, json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 from lib import agent, arms as arms_lib, ballerina, config as config_lib, scrub, tasks as tasks_lib, trace as trace_lib
 
 
 PAUSE = "PAUSE"
-PROBES = ("https://api.anthropic.com", "https://central.ballerina.io")
 MAX_WAIT_S = 12 * 3600
 
 
@@ -65,13 +64,16 @@ def require(condition, message):
 
 
 def online():
-    """True when the Anthropic API and Ballerina Central both answer."""
-    for url in PROBES:
+    """True when the Anthropic API (or ANTHROPIC_BASE_URL) and Ballerina Central both answer."""
+    api = urllib.parse.urlsplit(os.environ.get("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
+    api_url = f"{api.scheme}://{api.hostname}" + (f":{api.port}" if api.port else "")
+    for url in (api_url, "https://central.ballerina.io"):
         try:
-            urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=10)
+            with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=10):
+                pass
         except urllib.error.HTTPError:
             pass
-        except (urllib.error.URLError, OSError):
+        except Exception:
             return False
     return True
 
@@ -86,31 +88,51 @@ def hold(batch, why, seconds):
         time.sleep(min(10, max(0, end - time.monotonic())))
 
 
-def set_aside(run_dir, suffix):
-    shutil.rmtree(run_dir + suffix, ignore_errors=True)
-    os.replace(run_dir, run_dir + suffix)
+def set_aside(run_dir, kind):
+    """Keep a failed attempt as <run>.<kind><n>, numbered past any earlier ones (also from before a restart)."""
+    n = len(glob.glob(f"{glob.escape(run_dir)}.{kind}[0-9]*")) + 1
+    os.replace(run_dir, f"{run_dir}.{kind}{n}")
 
 
-def run_entry(batch, run_dir, run_once):
+def finished(run_dir):
+    meta = os.path.join(run_dir, "meta.json")
+    return os.path.exists(meta) and json.load(open(meta)).get("status") != "wait"
+
+
+def lock(batch):
+    """Hold <batch>/LOCK until the returned handle is closed, so two processes never run one batch."""
+    handle = open(os.path.join(batch, "LOCK"), "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"{batch} is already running in another process; a paused batch stops after its current "
+                         "run, so resume it once that process has ended") from None
+    return handle
+
+
+def run_entry(batch, run_dir, run_once, budget_left):
     """One matrix entry. Voids and infrastructure errors are re-run twice at most; limits, outages and machine sleep
-    are waited out (backing off to 15 min, 12 h at most) and don't count as attempts. Returns (meta, cost)."""
+    are waited out (backing off to 15 min, 12 h of waiting at most) and don't count as attempts. No attempt starts
+    once this entry has spent budget_left. Returns (meta, cost)."""
     attempt, delay, held, cost, waiting = 1, 60, 0, 0.0, False
     while True:
         if os.path.exists(os.path.join(batch, PAUSE)):
             raise Paused()
+        if cost >= budget_left:
+            raise agent.StopBatch(f"the budget ran out while re-running {os.path.basename(run_dir)}")
         if not waiting or online():
             meta = run_once(attempt)
             cost += meta.get("cost_usd") or 0
             if meta["status"] != "wait":
                 if (meta["void"] or meta["status"] == "error") and attempt < 3:
-                    set_aside(run_dir, f".void{attempt}")
+                    set_aside(run_dir, "void")
                     log(f"    {'void (skill not loaded from the arm)' if meta['void'] else 'infrastructure error'}: "
                         f"{meta['evidence'][:80]}; re-running")
                     attempt += 1
                     continue
                 return meta, cost
             why = meta["evidence"]
-            set_aside(run_dir, f".void-wait{len(glob.glob(glob.escape(run_dir) + '.void-wait*')) + 1}")
+            set_aside(run_dir, "void-wait")
         else:
             why = "the Anthropic API or Ballerina Central can't be reached"
         waiting = True
@@ -152,6 +174,9 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
     batch_id = batch_id or config_lib.batch_id(config)
     batch = os.path.join(results_root, batch_id)
     os.makedirs(os.path.join(batch, "runs"), exist_ok=True)
+    _lock = lock(batch)
+    if os.path.exists(os.path.join(batch, PAUSE)):
+        os.remove(os.path.join(batch, PAUSE))
     manifest_path = os.path.join(batch, "manifest.json")
     digest = config_lib.config_hash(resolved)
     if os.path.exists(manifest_path):
@@ -175,7 +200,10 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
     with tempfile.TemporaryDirectory(prefix="bench-preflight-") as tmp:
         for model in resolved["models"]:
             cfg = os.path.join(tmp, slug(model["id"])); os.makedirs(cfg, exist_ok=True)
-            got, source = agent.preflight(model["id"], model["effort"], cfg, agent.run_env({}), tmp)
+            try:
+                got, source = agent.preflight(model["id"], model["effort"], cfg, agent.run_env({}), tmp)
+            except agent.StopBatch as stop:
+                raise SystemExit(f"STOP: {stop}") from None
             require(source == "ANTHROPIC_API_KEY", f"model {model['id']}: Claude Code billed {source!r}, not ANTHROPIC_API_KEY")
             models[(model["id"], model["effort"])] = got
             log(f"model {model['id']} (effort {model['effort'] or 'default'}) -> {got}")
@@ -189,7 +217,8 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
         drift += [f"model {k}: {old['resolved_models'].get(k)} -> {v}" for k, v in resolved_models.items()
                   if old["resolved_models"].get(k) != v]
         require(not drift, f"{batch_id} can't be continued: {'; '.join(drift)}. Start a new batch.")
-        manifest = dict(old, restarts=old.get("restarts", []) + [time.strftime("%Y-%m-%dT%H:%M:%S")])
+        manifest = dict(old, restarts=old.get("restarts", []) + [time.strftime("%Y-%m-%dT%H:%M:%S")],
+                        config=dict(old["config"], budget_usd=resolved["budget_usd"], reps=resolved["reps"]))
     else:
         manifest = {"batch_id": batch_id, "config_hash": digest, "config": resolved,
                     "task_set_version": resolved["task_set_version"], "resolved_models": resolved_models,
@@ -207,14 +236,15 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
         for index, entry in enumerate(entries, 1):
             name = run_name(entry)
             run_dir = os.path.join(batch, "runs", name)
-            if os.path.exists(os.path.join(run_dir, "meta.json")):
+            if finished(run_dir):
                 continue
             if spent >= resolved["budget_usd"]:
                 log(f"budget ${resolved['budget_usd']:.2f} reached (spent ${spent:.2f}); stopping")
                 break
             meta, cost = run_entry(batch, run_dir, lambda attempt: execute(
                 entry, run_dir, attempt, arm_dirs[entry["arm"]["name"]], templates[entry["arm"]["discover"]],
-                resolved, models[(entry["model"]["id"], entry["model"]["effort"])], secrets, claude_version))
+                resolved, models[(entry["model"]["id"], entry["model"]["effort"])], secrets, claude_version),
+                resolved["budget_usd"] - spent)
             spent += cost
             log(f"{index}/{len(entries)} {name}: {meta['status']}{' (void)' if meta['void'] else ''} "
                 f"${meta.get('cost_usd') or 0:.3f} {meta.get('wall_s') or 0:.0f}s  {meta.get('evidence', '')[:80]}")
@@ -281,7 +311,7 @@ def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_mo
         slept = (time.time() - wall_clock) - (time.monotonic() - clock)
         if slept > 60:
             verdict = {"status": "wait", "evidence": f"the machine slept for {slept / 60:.0f} min during the run"}
-        elif kind == "build" and verdict["status"] not in ("pass", "wait") and not online():
+        elif verdict["status"] in ("fail", "error") and (kind == "build" or verdict["status"] == "error") and not online():
             verdict = {"status": "wait", "evidence": "the network went down during the run"}
         if outcome == "budget" and verdict["status"] != "pass":
             verdict["evidence"] = f"{why}; {verdict['evidence']}"

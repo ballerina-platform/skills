@@ -92,18 +92,21 @@ A batch waits instead of failing when the API answers with a rate, usage or cred
 Anthropic API or Ballerina Central can't be reached, and when the machine slept during a run (a run's wall time and
 its monotonic time differ). It sets that attempt aside, waits 1 minute, then twice as long each time up to 15 minutes,
 and runs it again; these attempts don't count toward the two re-runs. A batch stops on an authentication error, when
-a run bills anything other than the API key, at the budget, and after waiting 12 hours for one run.
+a run bills anything other than the API key, at the budget (also between re-runs of one run), and after 12 hours of
+waiting for one run. The report counts set-aside attempts and gives the cost with and without them.
 
 ## Pausing and resuming
 
 ```bash
 python3 benchmark/bench.py pause benchmark/results/<batch-id>    # stops after the current run, or during a wait
-python3 benchmark/bench.py resume benchmark/results/<batch-id>   # add --unsafe-host for build tasks outside a container
+python3 benchmark/bench.py resume benchmark/results/<batch-id>   # --budget USD to raise the budget; --unsafe-host for
+                                                                 # build tasks outside a container
 ```
 
 `resume` continues a paused or stopped batch with the configuration and arm commits it started with, even if the
-branches have moved since; finished runs are kept. Ctrl-C stops at once, and the interrupted run is run again on
-resume. A resume with a different Claude Code, Ballerina or resolved model version is refused: start a new batch.
+branches have moved since; finished runs are kept. Only one process can run a batch: a resume started while the paused
+process is still finishing its run is refused, so wait for it to end. Ctrl-C stops at once, and the interrupted run is
+run again on resume. A resume with a different Claude Code, Ballerina or resolved model version is refused: start a new batch.
 
 ## Results
 

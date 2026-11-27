@@ -30,11 +30,16 @@ def load_runs(batch):
             continue
         with open(meta_path) as handle:
             meta = json.load(handle)
+        if meta.get("status") == "wait":
+            continue
         meta["dir"] = os.path.dirname(meta_path)
         meta["name"] = os.path.basename(meta["dir"])
         runs.append(meta)
-    voids = len([d for d in glob.glob(os.path.join(batch, "runs", "*.void*")) if os.path.isdir(d)])
-    return runs, voids
+    set_aside = [d for d in glob.glob(os.path.join(batch, "runs", "*.void*")) if os.path.isdir(d)]
+    metas = [os.path.join(d, "meta.json") for d in set_aside]
+    return runs, {"voids": len([d for d in set_aside if ".void-wait" not in d]),
+                  "waits": len([d for d in set_aside if ".void-wait" in d]),
+                  "cost": sum(json.load(open(m)).get("cost_usd") or 0 for m in metas if os.path.exists(m))}
 
 
 def median(values):
@@ -105,7 +110,7 @@ def write_run_page(run):
 
 def build(batch):
     manifest = json.load(open(os.path.join(batch, "manifest.json")))
-    runs, voided_attempts = load_runs(batch)
+    runs, aside = load_runs(batch)
     for run in runs:
         write_run_page(run)
     arms = [a["name"] for a in manifest["config"]["arms"]]
@@ -124,8 +129,9 @@ def build(batch):
            f"- Models: " + ", ".join(f"{k.rstrip(':')} -> {v}" for k, v in manifest["resolved_models"].items()),
            "- Arms: " + ", ".join(f"`{a['name']}` = {a['ref']} ({(a.get('sha') or '')[:7]}{', no discover' if not a['discover'] else ''})"
                                   for a in manifest["config"]["arms"]),
-           f"- Runs: {len(runs)} kept, {sum(r['void'] for r in runs)} void after retries, {voided_attempts} void attempts re-run; "
-           f"total ${sum(r['cost_usd'] or 0 for r in runs):.2f}"]
+           f"- Runs: {len(runs)} kept, {sum(r['void'] for r in runs)} void after retries, {aside['voids']} void attempts re-run, "
+           f"{aside['waits']} attempts re-run after a limit, outage or sleep; cost ${sum(r['cost_usd'] or 0 for r in runs):.2f} "
+           f"for kept runs, ${sum(r['cost_usd'] or 0 for r in runs) + aside['cost']:.2f} in total"]
     extra = sorted({p for r in runs for p in r["extra_plugins"]})
     if extra:
         out.append(f"- **Warning:** other plugins loaded in the runs (org-managed or user): {', '.join(extra)}")

@@ -78,6 +78,12 @@ def resolve(config):
     return resolved
 
 
+def for_resume(config, budget=None):
+    """A batch's recorded config, with git arms pinned to their commits and folder arms to their absolute paths."""
+    arms = [dict(a, ref=a["sha"] if a["source"] == "git" else a["path"]) for a in config["arms"]]
+    return dict(config, arms=arms, **({"budget_usd": budget} if budget else {}))
+
+
 def config_hash(resolved):
     """What must stay the same across a restart. Reps and budget may change."""
     keep = {k: resolved[k] for k in ("task_ids", "models", "discover_version", "task_set_version", "timeouts_s")}
