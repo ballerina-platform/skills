@@ -167,11 +167,13 @@ async function remoteFiles(slug, ref) {
         return [];
     }
     const names = (await listing.json()).map((entry) => entry.name);
-    const files = await Promise.all(names.filter((name) => /\.(bal|md)$/.test(name)).sort().map(async (name) => {
+    return Promise.all(names.filter((name) => /\.(bal|md)$/.test(name)).sort().map(async (name) => {
         const response = await fetch(`${RAW_REPO}/${ref}/examples/${slug}/${name}`);
-        return response.ok ? { name, text: await response.text() } : undefined;
+        if (!response.ok) {
+            throw new Error(`${name}: HTTP ${response.status}`);
+        }
+        return { name, text: await response.text() };
     }));
-    return files.filter(Boolean);
 }
 
 async function printExample(slug, explain) {
@@ -185,7 +187,7 @@ async function printExample(slug, explain) {
         try {
             files = await remoteFiles(slug, version ? `v${version}` : "master");
         } catch {
-            console.error(`No local example '${slug}' and no network. Search with: node lookup.mjs <words>`);
+            console.error(`No local example '${slug}', and it couldn't be downloaded. Search with: node lookup.mjs <words>`);
             process.exitCode = 1;
             return;
         }

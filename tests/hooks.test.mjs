@@ -108,13 +108,14 @@ test("typing /ballerina counts as loading the skill", () => {
 
 test("reading the code rules through Bash counts", () => {
     runHook("mark.mjs", { session_id: "s1", tool_name: "Skill", tool_input: { skill: "ballerina:ballerina" } });
-    runHook("mark.mjs", { session_id: "s1", tool_name: "Bash", tool_input: { command: "cat /p/skills/ballerina/code-rules.md" } });
+    runHook("mark.mjs", { session_id: "s1", tool_name: "Bash", tool_input: { command: "cat /p/skills/ballerina/code-rules.md | head -80" } });
     assert.equal(runHook("remind.mjs", { session_id: "s1", tool_name: "Write", tool_input: { file_path: "main.bal" } }), "");
 });
 
 test("listing the code rules file does not count as reading it", () => {
     runHook("mark.mjs", { session_id: "s1", tool_name: "Skill", tool_input: { skill: "ballerina:ballerina" } });
     runHook("mark.mjs", { session_id: "s1", tool_name: "Bash", tool_input: { command: "ls -l /p/skills/ballerina/code-rules.md" } });
+    runHook("mark.mjs", { session_id: "s1", tool_name: "Bash", tool_input: { command: "cat /dev/null && ls /p/skills/ballerina/code-rules.md" } });
     assert.match(reminderOf(runHook("remind.mjs", { session_id: "s1", tool_name: "Write", tool_input: { file_path: "main.bal" } })), /code-rules\.md/);
 });
 

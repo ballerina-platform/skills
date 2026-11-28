@@ -25,9 +25,10 @@ if (input.session_id) {
     if (input.tool_name === "Skill" && isBallerinaSkill(toolInput.skill ?? toolInput.name)) {
         state.skill = true;
     }
-    const command = /^\s*(cat|head|tail|sed|less|more|nl)\s/.test(toolInput.command ?? "") ? toolInput.command : "";
-    const target = `${toolInput.file_path ?? ""} ${command}`.replace(/\\/g, "/");
-    if (/ballerina\/code-rules\.md\b/.test(target)) {
+    const path = (toolInput.file_path ?? "").replace(/\\/g, "/");
+    const command = (toolInput.command ?? "").replace(/\\/g, "/");
+    if (/ballerina\/code-rules\.md\b/.test(path)
+        || /^\s*(cat|head|tail|sed|less|more|nl)\s[^|;&]*ballerina\/code-rules\.md\b/.test(command)) {
         state.rules = true;
     }
     saveState(input.session_id, state);

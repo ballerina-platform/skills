@@ -17,9 +17,10 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -116,4 +117,22 @@ test("a missing example with no local Ballerina and no network fails in one line
     const { code, err } = lookupWith({ BAL_LOOKUP_HOME: join(skillDir, "missing"), BAL_LOOKUP_REPO: "http://127.0.0.1:9/x" }, "example", "records");
     assert.equal(code, 1);
     assert.equal(err.trim().split("\n").length, 1);
+});
+
+test("an example with a file that fails to download fails instead of printing part of it", async () => {
+    const server = createServer((request, response) => {
+        if (request.url.startsWith("/x/contents/")) {
+            response.end(JSON.stringify([{ name: "a.bal" }, { name: "b.bal" }]));
+        } else {
+            response.statusCode = request.url.endsWith("/b.bal") ? 503 : 200;
+            response.end("// part of the example\n");
+        }
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const env = { ...process.env, BAL_LOOKUP_HOME: join(skillDir, "missing"), BAL_LOOKUP_REPO: `http://127.0.0.1:${server.address().port}/x` };
+    const result = await new Promise((resolve) => execFile(process.execPath, [join(skillDir, "scripts", "lookup.mjs"), "example", "records"],
+        { env }, (error, stdout) => resolve({ code: error?.code ?? 0, stdout })));
+    server.close();
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, "");
 });
