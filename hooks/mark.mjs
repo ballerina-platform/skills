@@ -28,7 +28,7 @@ if (input.session_id) {
     const path = (toolInput.file_path ?? "").replace(/\\/g, "/");
     const command = (toolInput.command ?? "").replace(/\\/g, "/");
     if (/ballerina\/code-rules\.md\b/.test(path)
-        || /^\s*(cat|head|tail|sed|less|more|nl)\s[^|;&]*ballerina\/code-rules\.md\b/.test(command)) {
+        || /^\s*(cat|head|tail|sed|less|more|nl)\s[^|;&#>]*ballerina\/code-rules\.md\b/.test(command)) {
         state.rules = true;
     }
     saveState(input.session_id, state);
