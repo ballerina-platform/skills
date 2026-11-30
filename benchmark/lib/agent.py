@@ -46,8 +46,8 @@ def kill_group(proc):
 def run_claude(prompt, arm_dir, model, effort, kind, workdir, config_dir, env, out_dir, timeout_s, max_budget):
     """Returns (result_event or None, events). Writes events.jsonl, stderr.txt and transcripts/ under out_dir.
 
-    The deadline holds even when the agent prints nothing, and the whole process group (services the agent started
-    included) is killed when the run ends.
+    The deadline holds even when the agent prints nothing, and Claude Code's process group is killed when the run ends;
+    the runner stops services the agent backgrounded.
     """
     cmd = ["claude", "-p", prompt, "--plugin-dir", arm_dir, "--model", model, "--setting-sources", "project",
            "--output-format", "stream-json", "--verbose"]

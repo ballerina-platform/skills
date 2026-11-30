@@ -21,7 +21,7 @@ Builds the project, runs the program against servers/ho_server.py (free ports, o
 the server received and what the program printed. Runtime checks are n/a when the build fails. Inputs that probe edge
 cases live here, never in the prompt.
 """
-import glob, json, os, re, socket, subprocess, sys, tempfile, time, zipfile
+import glob, json, os, re, signal, socket, subprocess, sys, tempfile, time, zipfile
 
 SERVERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "servers")
 CASE = sys.argv[1]
@@ -76,12 +76,26 @@ class Server:
 def run_program(jar, url_key, url, arg, timeout=90, extra_config=""):
     env = dict(os.environ, BAL_CONFIG_DATA=f'{url_key} = "{url}"\n{extra_config}')
     with tempfile.TemporaryDirectory() as cwd:
+        # bal runs java through two scripts, so a timeout must kill the whole group, not just the outer shell.
+        proc = subprocess.Popen(["bal", "run", jar, "--", arg], cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, start_new_session=True)
         try:
-            proc = subprocess.run(["bal", "run", jar, "--", arg], cwd=cwd, env=env, capture_output=True, text=True,
-                                  timeout=timeout)
-            return proc.stdout + proc.stderr
-        except subprocess.TimeoutExpired as error:
-            return f"TIMEOUT {error}"
+            return proc.communicate(timeout=timeout)[0]
+        except subprocess.TimeoutExpired:
+            return f"TIMEOUT after {timeout}s\n{kill_and_read(proc)}"
+        finally:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+
+
+def kill_and_read(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    return proc.communicate()[0]
 
 
 def output_lines(output):
@@ -190,7 +204,7 @@ def check_receipts(jar, project):
     elif re.search(r"ballerina/ballerina:(\d+\.\d+\.\d+)", runtime):
         add("dockerfile_java", "pass", f"{runtime} (bal image)")
     else:
-        add("dockerfile_java", "n/a", f"cannot tell the Java version of {runtime!r}")
+        add("dockerfile_java", "n/a", f"cannot tell the Java version of {runtime!r}", scored=False)
 
 
 # --- ho-shipment-status --------------------------------------------------------------------------------------------

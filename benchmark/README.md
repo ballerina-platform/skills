@@ -74,14 +74,16 @@ The report is written to `benchmark/results/<batch-id>/report.md`. Run `bench.py
 1. Before the batch: each model and effort is checked with one cheap call, which also confirms that the API key pays.
    The resolved model id is recorded.
 2. Each run gets a fresh temp folder outside your home directory, used as the run's `HOME`: its own Claude Code
-   config folder (no user settings, plugins, memory or `CLAUDE.md` reach it), and a cold `~/.ballerina` holding only
+   config folder (no user settings, memory or `CLAUDE.md` reach it; plugins your organisation manages for every Claude
+   Code session still load, and the report names them), and a cold `~/.ballerina` holding only
    the `bal discover` tool (or nothing, for `+no-discover`). The environment holds only the variables it needs; other
    secrets on your machine are not passed.
 3. Claude Code runs with the arm as its only plugin: `--tools Read,Glob,Grep,Skill` for answer tasks,
    `--permission-mode bypassPermissions` for build tasks, and `--max-budget-usd` per run.
 4. The answer is scored, or the project is graded. A run where the skill never loaded from the arm counts as void,
    and a run that ended in an API or grader failure counts as an infrastructure error; both are re-run, at most twice,
-   and neither counts toward pass rates. A run that hits its time limit is killed with everything it started.
+   and neither counts toward pass rates. A run that hits its time limit is stopped. When a run ends, processes still
+   naming its temp folder are killed, and the grader's programs are killed with their process group.
 5. Everything is kept in `runs/<task>__<arm>__<model>__r<N>/`. The API key, `ANTHROPIC_AUTH_TOKEN`, and credentials
    inside proxy or `ANTHROPIC_BASE_URL` values are removed from every stored file, also when a run fails.
 
@@ -148,22 +150,26 @@ wrote. Run them in a container:
 
 ```bash
 docker build -t ballerina-skill-bench benchmark
-docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ANTHROPIC_API_KEY -v "$PWD:/repo" -w /repo \
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ANTHROPIC_API_KEY -v "$PWD:/repo:ro" \
+  -v "$PWD/benchmark/results:/repo/benchmark/results" -w /repo \
   ballerina-skill-bench python3 benchmark/bench.py run --arm main=main --arm new=my-branch --suite build
 ```
+
+The repository is mounted read-only, so the agent can't change the graders, the tasks or `.git`; only `results/` is
+writable. Run it from a normal clone: a git worktree keeps its `.git` outside the mount.
 
 Outside a container, build tasks need `--unsafe-host`. Answer tasks give the agent read-only tools, limited to the
 arm's plugin folder.
 
 A build agent has a shell, so it could look through the file system and find this folder's reference projects. The
-plugin path no longer points there, and the trace counts every tool call that touches `benchmark/tasks`,
+plugin path no longer points there, and the trace counts every tool call whose input names `benchmark/tasks`,
 `benchmark/lib`, the grader or the fixtures; the report warns about such runs. Don't trust a run it flags.
 
 ## Cost
 
 Rough Sonnet figures: an answer run costs about $0.06, a build run about $0.18. The `quick` suite for two arms with the
-default repetitions is about 50 runs and $3-5; `all` is about 220 runs and $15-25. `--dry-run` prints the estimate for
-your batch. Other models cost more.
+default repetitions is 72 runs and about $5; `all` is 194 runs and about $15. `--dry-run` prints the estimate for
+your batch. Haiku costs about a tenth of that on answer runs and a quarter on build runs; Opus costs more.
 
 ## Checking the tasks themselves
 
@@ -185,7 +191,7 @@ it was written to fail. CI runs the unit tests and the answer calibration; build
   known-bad folder to the check it must fail), `prompt.md`, the reference projects and `known-bad/` projects. Graders
   live in `lib/grade_ho.py`; test servers in `lib/servers/`.
 - Add the task to a suite in `suites/`, run `bench.py calibrate`, and bump `tasks/VERSION` when a change would make
-  old results incomparable (the report refuses to mix task-set versions).
+  old results incomparable (a restart refuses a batch started with another task-set version).
 
 Write prompts from scratch, in your own words.
 

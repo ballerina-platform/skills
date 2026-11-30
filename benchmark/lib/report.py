@@ -20,7 +20,8 @@ from lib import stats
 
 NOTE = ("Scores are automatic checks. Read the runs listed under \"Read by hand\" before claiming a result: a scorer "
         "can misread an unusual but correct answer. The answer tasks are a regression suite, picked where earlier "
-        "skill versions failed, so their pass rates are not a general quality score.")
+        "skill versions failed, so their pass rates are not a general quality score. A run a scorer marks n/a (it "
+        "can't decide) counts as not passed; the tables say how many there are.")
 
 
 def load_runs(batch):
@@ -65,7 +66,8 @@ def cell_stats(runs):
     passed = sum(r["status"] == "pass" for r in valid)
     lo, hi = stats.wilson(passed, len(valid))
     tok = [sum(r["tokens"].values()) for r in valid]
-    return {"n": len(valid), "passed": passed, "wilson": [round(lo, 2), round(hi, 2)],
+    return {"n": len(valid), "passed": passed, "unscored": sum(r["status"] == "n/a" for r in valid),
+            "wilson": [round(lo, 2), round(hi, 2)],
             "median_cost": median([r["cost_usd"] for r in valid]), "median_wall": median([r["wall_s"] for r in valid]),
             "median_tokens": median(tok), "median_turns": median([r["turns"] for r in valid]),
             "failed_builds": sum(r["facts"]["failed_builds"] for r in valid),
@@ -132,6 +134,9 @@ def build(batch):
            f"- Runs: {len(runs)} kept, {sum(r['void'] for r in runs)} void after retries, {aside['voids']} void attempts re-run, "
            f"{aside['waits']} attempts re-run after a limit, outage or sleep; cost ${sum(r['cost_usd'] or 0 for r in runs):.2f} "
            f"for kept runs, ${sum(r['cost_usd'] or 0 for r in runs) + aside['cost']:.2f} in total"]
+    no_cost = sum(r["cost_usd"] is None for r in runs)
+    if no_cost:
+        out.append(f"- {no_cost} run(s) ended without a cost figure (timed out or interrupted); the totals leave them out")
     extra = sorted({p for r in runs for p in r["extra_plugins"]})
     if extra:
         out.append(f"- **Warning:** other plugins loaded in the runs (org-managed or user): {', '.join(extra)}")
@@ -169,6 +174,8 @@ def build(batch):
                     rb = counted(groups[(t, model, effort, b)])
                     pa, pb = sum(r["status"] == "pass" for r in ra), sum(r["status"] == "pass" for r in rb)
                     strata.append((pb, len(rb) - pb, pa, len(ra) - pa))
+                na_a, na_b = (sum(r["status"] == "n/a" for t in kind_tasks for r in counted(groups[(t, model, effort, x)]))
+                              for x in (a, b))
                 pooled_b = sum(s[0] for s in strata), sum(s[0] + s[1] for s in strata)
                 pooled_a = sum(s[2] for s in strata), sum(s[2] + s[3] for s in strata)
                 test = stats.cmh(strata)
@@ -183,10 +190,11 @@ def build(batch):
                 summary["headline"].append(head)
                 n_runs = pooled_a[1] + pooled_b[1]
                 p_text = "no test (no variance)" if not test else \
-                    f"p = {test[2]:.3g} (CMH across {len(kind_tasks)} tasks, odds ratio {test[0]:.3g}" + \
+                    f"p = {test[2]:.3g} (CMH across {len(kind_tasks)} tasks, odds ratio {'inf' if test[0] is None else f'{test[0]:.3g}'}" + \
                     ("; few runs, so treat as rough)" if n_runs < 20 else ")")
                 ci = lambda x, f: "-" if not x else f"[{f(x[0])}, {f(x[1])}]"
-                out.append(f"- `{b}` vs `{a}`: passed {pooled_b[0]}/{pooled_b[1]} vs {pooled_a[0]}/{pooled_a[1]}, {p_text}; "
+                na_text = f" (n/a, counted as not passed: {na_b} vs {na_a})" if na_a or na_b else ""
+                out.append(f"- `{b}` vs `{a}`: passed {pooled_b[0]}/{pooled_b[1]} vs {pooled_a[0]}/{pooled_a[1]}{na_text}, {p_text}; "
                            f"median cost {money(median(cost_b))} vs {money(median(cost_a))} (difference 95% CI {ci(cost_ci, money)}); "
                            f"median time {secs(median(wall_b))} vs {secs(median(wall_a))} ({ci(wall_ci, secs)})")
             out += ["", "| task | arm | passed (95% CI) | cost | time | tokens | turns | failed builds | discover | library agent | bal tool writes | void | errors |",
@@ -199,7 +207,8 @@ def build(batch):
                     s = cell_stats(cell)
                     summary["cells"].append({"task": t, "model": model, "effort": effort, "arm": arm, **s})
                     links = " ".join(f"[{r['rep']}](runs/{r['name']}/README.md)" for r in sorted(cell, key=lambda r: r["rep"]))
-                    out.append(f"| {t} | {arm} | {s['passed']}/{s['n']} ({s['wilson'][0]:.2f}-{s['wilson'][1]:.2f}) {links} | "
+                    na = f", {s['unscored']} n/a" if s["unscored"] else ""
+                    out.append(f"| {t} | {arm} | {s['passed']}/{s['n']}{na} ({s['wilson'][0]:.2f}-{s['wilson'][1]:.2f}) {links} | "
                                f"{money(s['median_cost'])} | {secs(s['median_wall'])} | {s['median_tokens'] or '-'} | "
                                f"{s['median_turns'] or '-'} | {s['failed_builds']} | {s['discover_calls']} | "
                                f"{s['library_agent_calls']} | {s['bal_tool_writes']} | {s['void']} | {s['errors']} |")

@@ -1,6 +1,6 @@
 # A container for running the benchmark's build tasks: they give an AI agent a full shell.
 #   docker build -t ballerina-skill-bench benchmark
-#   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ANTHROPIC_API_KEY -v "$PWD:/repo" -w /repo ballerina-skill-bench \
+#   docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e ANTHROPIC_API_KEY -v "$PWD:/repo:ro" -v "$PWD/benchmark/results:/repo/benchmark/results" -w /repo ballerina-skill-bench \
 #       python3 benchmark/bench.py run --arm main=main --arm new=my-branch --suite quick
 FROM eclipse-temurin:25-jdk
 ARG BALLERINA=2201.14.0

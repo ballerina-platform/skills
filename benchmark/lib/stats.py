@@ -49,7 +49,7 @@ def cmh(strata):
         return None
     chi2 = max(0.0, abs(diff) - 0.5) ** 2 / var
     p = math.erfc(math.sqrt(chi2 / 2))
-    odds = num / den if den else math.inf
+    odds = num / den if den else None
     return odds, chi2, p
 
 

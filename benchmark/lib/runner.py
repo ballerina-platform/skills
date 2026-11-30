@@ -122,7 +122,7 @@ def run_entry(batch, run_dir, run_once, budget_left):
             raise agent.StopBatch(f"the budget ran out while re-running {os.path.basename(run_dir)}")
         if not waiting or online():
             meta = run_once(attempt)
-            cost += meta.get("cost_usd") or 0
+            cost += meta.get("budget_charge", meta.get("cost_usd") or 0)
             if meta["status"] != "wait":
                 if (meta["void"] or meta["status"] == "error") and attempt < 3:
                     set_aside(run_dir, "void")
@@ -231,7 +231,8 @@ def run_batch(config, results_root, batch_id=None, dry_run=False, unsafe_host=Fa
     for name in os.listdir(os.path.join(batch, "runs")):
         meta = os.path.join(batch, "runs", name, "meta.json")
         if os.path.exists(meta):
-            spent += json.load(open(meta)).get("cost_usd") or 0
+            recorded = json.load(open(meta))
+            spent += recorded.get("budget_charge", recorded.get("cost_usd") or 0)
     try:
         for index, entry in enumerate(entries, 1):
             name = run_name(entry)
@@ -305,7 +306,7 @@ def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_mo
             grade_env.pop("ANTHROPIC_API_KEY", None)
             verdict = tasks_lib.grade_build(task, work, grade_env, os.path.join(run_dir, "checks.json"), transcript,
                                             task.get("timeout_s", 900))
-            shutil.copytree(work, os.path.join(run_dir, "work"),
+            shutil.copytree(work, os.path.join(run_dir, "work"), symlinks=True,
                             ignore=shutil.ignore_patterns("target", ".ballerina", "node_modules"))
         # The monotonic clock stops while the machine sleeps; the wall clock doesn't.
         slept = (time.time() - wall_clock) - (time.monotonic() - clock)
@@ -326,6 +327,8 @@ def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_mo
             "started": started, "wall_s": wall, "status": verdict["status"], "evidence": verdict["evidence"],
             "void": not loaded, "timed_out": timed_out,
             "cost_usd": (result or {}).get("total_cost_usd"), "turns": (result or {}).get("num_turns"),
+            "budget_charge": (result or {}).get("total_cost_usd") if (result or {}).get("total_cost_usd") is not None
+                             else resolved["run_budget_usd"].get(kind) or 0,
             "tokens": {k: usage.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens",
                                                      "cache_read_input_tokens", "output_tokens")},
             "api_key_source": init.get("apiKeySource"), "plugins": plugins,
@@ -335,5 +338,8 @@ def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_mo
             json.dump(meta, handle, indent=1)
         return meta
     finally:
+        # Services the agent backgrounds leave Claude Code's process group, but their command lines name this folder.
+        if shutil.which("pkill"):
+            subprocess.run(["pkill", "-KILL", "-f", re.escape(scratch)], capture_output=True)
         scrub.scrub_tree(run_dir, secrets)
         shutil.rmtree(scratch, ignore_errors=True)

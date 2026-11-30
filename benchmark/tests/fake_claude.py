@@ -14,8 +14,8 @@
 # KIND, either express or implied. See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""A stand-in for the claude CLI in tests. The prompt picks the behaviour: MODE:<pass|void|silent|ratelimit|overloaded|offline|subscription>."""
-import json, os, sys, time
+"""A stand-in for the claude CLI in tests. The prompt picks the behaviour: MODE:<pass|void|silent|background|ratelimit|overloaded|offline|subscription>."""
+import json, os, subprocess, sys, time
 
 args = sys.argv[1:]
 prompt = args[args.index("-p") + 1]
@@ -38,6 +38,10 @@ if mode != "void":
                                                     "content": f"Base directory for this skill: {plugin}/skills/ballerina"}]}})
 emit({"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": "key " + os.environ.get("ANTHROPIC_API_KEY", "")}]}})
 answer = "`main.bal`\n```ballerina\nfinal http:Client inventoryClient = check new (inventoryUrl, httpVersion = http:HTTP_1_1);\n```\n"
+if mode == "background":
+    service = subprocess.Popen(["sh", "-c", f"sleep 300; : {os.getcwd()}"], start_new_session=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    answer += f"\npid {service.pid}\n"
 if mode == "ratelimit":
     emit({"type": "result", "is_error": True, "api_error_status": 429, "result": "rate limit"})
 elif mode == "offline":

@@ -14,7 +14,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """Tasks and suites: load them, score answers, grade build projects, calibrate."""
-import glob, importlib.util, json, os, shutil, subprocess, sys, tempfile
+import glob, importlib.util, json, os, shutil, signal, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TASKS, SUITES = os.path.join(ROOT, "tasks"), os.path.join(ROOT, "suites")
@@ -66,6 +66,13 @@ def score_answer(task, answer):
     return {"status": status, "evidence": str(evidence)}
 
 
+def kill_group(pgid):
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
 def grade_build(task, project_root, env, out_path, transcript=None, timeout_s=900):
     """Run the grader. pass = every scored check passes; error = the grader itself failed (not the agent)."""
     grader = os.path.join(ROOT, "lib", "grade_ho.py")
@@ -73,11 +80,15 @@ def grade_build(task, project_root, env, out_path, transcript=None, timeout_s=90
     if transcript:
         cmd += ["--transcript", transcript]
     log_path = os.path.join(os.path.dirname(out_path), "grader.log")
+    proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            start_new_session=True)
     try:
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout_s)
-        output = proc.stdout + proc.stderr
-    except subprocess.TimeoutExpired as error:
-        output = f"grader timed out after {timeout_s}s\n{error.stdout or ''}{error.stderr or ''}"
+        output = proc.communicate(timeout=timeout_s)[0]
+    except subprocess.TimeoutExpired:
+        kill_group(proc.pid)
+        output = f"grader timed out after {timeout_s}s\n{proc.communicate()[0]}"
+    finally:
+        kill_group(proc.pid)
     with open(log_path, "w") as handle:
         handle.write(output if isinstance(output, str) else output.decode(errors="replace"))
     if not os.path.exists(out_path):

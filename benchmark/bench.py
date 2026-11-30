@@ -24,7 +24,7 @@ python3 benchmark/bench.py report benchmark/results/<batch-id>
   python3 benchmark/bench.py calibrate
   python3 benchmark/bench.py list
 """
-import argparse, json, os, sys
+import argparse, json, os, signal, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -62,6 +62,8 @@ def main():
     cal.add_argument("--task", action="append")
     sub.add_parser("list", help="list tasks and suites")
     args = parser.parse_args()
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.default_int_handler)
 
     if args.command == "run":
         config = config_lib.load(args.config, args)

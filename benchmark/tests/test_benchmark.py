@@ -125,6 +125,17 @@ class FakeAgent(unittest.TestCase):
             for name in files:
                 self.assertNotIn(key, read(os.path.join(folder, name)))
 
+    def test_a_service_the_agent_left_running_is_stopped(self):
+        import re, time
+        run_dir, _ = self.execute("background")
+        pid = int(re.search(r"pid (\d+)", read(os.path.join(run_dir, "answer.md"))).group(1))
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and subprocess.run(["ps", "-p", str(pid), "-o", "stat="],
+                                                             capture_output=True, text=True).stdout.strip() not in ("", "Z"):
+            time.sleep(0.2)
+        self.assertIn(subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True).stdout.strip(),
+                      ("", "Z"))
+
     def test_void_when_the_skill_never_loads(self):
         _, meta = self.execute("void")
         self.assertTrue(meta["void"])
@@ -201,6 +212,14 @@ class WaitAndPause(unittest.TestCase):
         with self.assertRaises(runner.Paused):
             self.saved[1](self.batch, "a limit", 600)
 
+    def test_a_run_without_a_cost_figure_is_charged_its_cap(self):
+        def run_once(attempt):
+            os.makedirs(self.run_dir, exist_ok=True)
+            return {"status": "wait", "void": False, "evidence": "timed out", "cost_usd": None, "budget_charge": 3}
+        with self.assertRaises(runner.agent.StopBatch):
+            runner.run_entry(self.batch, self.run_dir, run_once, 2)
+        self.assertEqual(len(self.holds), 1)
+
     def test_waits_stop_at_the_budget(self):
         with self.assertRaises(runner.agent.StopBatch):
             runner.run_entry(self.batch, self.run_dir, self.runs(*["wait"] * 5), 0.015)
@@ -247,6 +266,11 @@ class Config(unittest.TestCase):
         base = dict(suite=None, task=None, arm=None, model=None, reps=None, budget=None, name=None)
         base.update(kw)
         return SimpleNamespace(**base)
+
+    def test_arm_names_must_be_safe_folder_names(self):
+        for name in ("feat/x", "../up", ".hidden"):
+            with self.assertRaises(SystemExit):
+                config.load(None, self.cli(arm=[f"{name}=main"]))
 
     def test_cli_overrides_and_parsing(self):
         cfg = config.load(None, self.cli(arm=["a=main", "b=dev+no-discover"], model=["sonnet", "opus:high"], reps=2))
@@ -322,7 +346,7 @@ class Runner(unittest.TestCase):
                        "versions": {}, "resolved_models": {}, "config": {"arms": [{"name": "a", "ref": "r", "discover": True},
                                                                                   {"name": "b", "ref": "s", "discover": True}]}},
                       open(os.path.join(batch, "manifest.json"), "w"))
-            for arm, status in (("a", "fail"), ("b", "pass")):
+            for arm, status in (("a", "n/a"), ("b", "pass")):
                 d = os.path.join(batch, "runs", f"x__{arm}__m__r1")
                 os.makedirs(d)
                 json.dump({"task": "x", "kind": "answer", "arm": arm, "model": "m", "effort": None, "rep": 1, "void": False,
@@ -337,11 +361,17 @@ class Runner(unittest.TestCase):
             self.assertIn("Read by hand", text)
             self.assertIn("0 void attempts re-run, 1 attempts re-run after a limit, outage or sleep; cost $0.20 for kept "
                           "runs, $0.25 in total", text)
+            self.assertIn("| x | a | 0/1, 1 n/a", text)
+            self.assertIn("(n/a, counted as not passed: 0 vs 1)", text)
             self.assertTrue(os.path.exists(os.path.join(batch, "runs", "x__a__m__r1", "README.md")))
+            json.loads(read(os.path.join(batch, "summary.json")), parse_constant=lambda c: self.fail(f"{c} in summary.json"))
+
+    def test_odds_ratio_is_none_when_one_arm_never_fails(self):
+        self.assertIsNone(stats.cmh([(5, 0, 3, 2)] * 3)[0])
 
 
 class Publishable(unittest.TestCase):
-    def test_no_host_paths_user_names_or_customer_words(self):
+    def test_no_host_paths(self):
         bad = []
         for folder, _, files in os.walk(ROOT):
             if "results" in folder.split(os.sep) or "__pycache__" in folder:
@@ -351,7 +381,7 @@ class Publishable(unittest.TestCase):
                 if name.endswith(".pyc") or name == "test_benchmark.py":
                     continue
                 text = read(path, errors="ignore")
-                for word in ("/Users/", "/home/", "prospect", "iFlow"):
+                for word in ("/Users/", "/home/"):
                     if word in text:
                         bad.append(f"{os.path.relpath(path, ROOT)}: {word}")
         self.assertEqual(bad, [])

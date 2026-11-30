@@ -14,7 +14,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """Batch configuration: a JSON file, overridden by command-line flags, resolved and hashed for restarts."""
-import hashlib, json, os, time
+import hashlib, json, os, re, time
 
 from lib import arms as arms_lib
 from lib import tasks as tasks_lib
@@ -61,6 +61,9 @@ def load(path, cli):
     config["models"] = [parse_model(m) if isinstance(m, str) else {"id": m["id"], "effort": m.get("effort")}
                         for m in config["models"]]
     config["arms"] = [{"name": a["name"], "ref": a["ref"], "discover": a.get("discover", True)} for a in config["arms"]]
+    bad = [a["name"] for a in config["arms"] if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", a["name"])]
+    if bad:
+        raise SystemExit(f"arm names may use letters, digits, '.', '_' and '-' only: {', '.join(bad)}")
     if len({a["name"] for a in config["arms"]}) != len(config["arms"]) or not config["arms"]:
         raise SystemExit("give at least one arm, with unique names (--arm NAME=REF or \"arms\" in the batch file)")
     if not config["suites"] and not config["tasks"]:
