@@ -1,0 +1,7 @@
+{
+  "id": "configurable-record",
+  "kind": "answer",
+  "title": "Read a Config.toml table and list into typed configurables",
+  "gap": "lang#44963",
+  "ballerina": "2201.14.0"
+}

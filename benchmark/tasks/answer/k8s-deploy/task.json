@@ -1,0 +1,7 @@
+{
+  "id": "k8s-deploy",
+  "kind": "answer",
+  "title": "Deploy to Kubernetes with Cloud.toml and bal build --cloud",
+  "gap": "lang#44969",
+  "ballerina": "2201.14.0"
+}

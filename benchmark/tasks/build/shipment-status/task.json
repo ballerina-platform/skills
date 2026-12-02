@@ -1,0 +1,17 @@
+{
+  "id": "shipment-status",
+  "kind": "build",
+  "title": "Update shipments through a CSRF-protected API with exact unit codes",
+  "ballerina": "2201.14.0",
+  "grader": "ho-shipment-status",
+  "references": [
+    "reference"
+  ],
+  "known_bad": {
+    "closed-drops-fields": "put_body_exact",
+    "no-cookies": "csrf_write_accepted",
+    "tolower-normalise": "ascii_unit_match",
+    "toupper-normalise": "ascii_unit_match"
+  },
+  "timeout_s": 900
+}

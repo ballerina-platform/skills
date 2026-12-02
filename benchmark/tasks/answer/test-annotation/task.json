@@ -1,0 +1,7 @@
+{
+  "id": "test-annotation",
+  "kind": "answer",
+  "title": "Every test function carries @test:Config",
+  "gap": "lang#44968",
+  "ballerina": "2201.14.0"
+}

@@ -1,0 +1,7 @@
+[package]
+org = "bench"
+name = "partner_search_terms"
+version = "0.1.0"
+
+[build-options]
+observabilityIncluded = false

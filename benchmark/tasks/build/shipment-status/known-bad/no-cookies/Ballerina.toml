@@ -1,0 +1,7 @@
+[package]
+org = "bench"
+name = "status_updater"
+version = "0.1.0"
+
+[build-options]
+observabilityIncluded = false

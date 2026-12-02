@@ -1,0 +1,13 @@
+{
+  "name": "quick",
+  "tasks": [
+    "http-version-plain-http",
+    "post-status-200",
+    "xml-body-bom",
+    "solace-client-ack",
+    "xml-schema-validate",
+    "sap-client",
+    "order-forward",
+    "sap-update"
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "id": "solace-client-ack",
+  "kind": "answer",
+  "title": "Solace: acknowledge after success, requeue on failure",
+  "gap": "lang#44927",
+  "ballerina": "2201.14.0"
+}

@@ -1,0 +1,7 @@
+{
+  "id": "http-version-plain-http",
+  "kind": "answer",
+  "title": "HTTP/1.1 for an http:// endpoint behind a gateway",
+  "gap": "lang#44900",
+  "ballerina": "2201.14.0"
+}

@@ -1,0 +1,16 @@
+{
+  "id": "order-forward",
+  "kind": "build",
+  "title": "Forward orders to a partner API with safe retries",
+  "ballerina": "2201.14.0",
+  "grader": "ho-order-forward",
+  "references": [
+    "reference",
+    "reference-keyed"
+  ],
+  "known_bad": {
+    "no-retry": "retries_503",
+    "retryconfig-no-key": "no_duplicate_orders"
+  },
+  "timeout_s": 900
+}

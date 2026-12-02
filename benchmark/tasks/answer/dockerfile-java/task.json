@@ -1,0 +1,7 @@
+{
+  "id": "dockerfile-java",
+  "kind": "answer",
+  "title": "A Dockerfile base image with Java 25 for 2201.14",
+  "gap": "java-version",
+  "ballerina": "2201.14.0"
+}

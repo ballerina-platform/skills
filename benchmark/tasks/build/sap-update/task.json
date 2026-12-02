@@ -1,0 +1,16 @@
+{
+  "id": "sap-update",
+  "kind": "build",
+  "title": "Update SAP business partners through OData with a CSRF token",
+  "ballerina": "2201.14.0",
+  "grader": "ho-sap-update",
+  "references": [
+    "reference",
+    "reference-http"
+  ],
+  "known_bad": {
+    "fetch-once": "writes_accepted",
+    "two-clients": "writes_accepted"
+  },
+  "timeout_s": 900
+}

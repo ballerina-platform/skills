@@ -1,0 +1,7 @@
+{
+  "id": "parallel-calls",
+  "kind": "answer",
+  "title": "Run calls in parallel with start and wait as separate statements",
+  "gap": "lang#44972",
+  "ballerina": "2201.14.0"
+}
