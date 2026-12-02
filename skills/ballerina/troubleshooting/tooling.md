@@ -1,5 +1,7 @@
 # Tooling Issues
 
+**Contents:** `bal` CLI · OpenAPI tool · gRPC tool · Test framework · `bal persist` · Formatter
+
 Covers `bal` CLI itself, OpenAPI/gRPC generators, the test framework, `bal persist`, and the formatter.
 
 ## `bal` CLI
@@ -231,4 +233,4 @@ bal format --dry-run     # preview without writing
 | Output differs across versions                 | Formatting rules changed between Ballerina distributions  | Pin the distribution across the team via `bal dist use`            |
 | CI formatting check fails but local passes     | Different Ballerina version in CI vs local                | Match the distribution version in CI                               |
 
-> In CI, use `bal format --dry-run` to enforce formatting without rewriting files — a non-zero exit means there's drift.
+> `bal format --dry-run` exits 0 even when files would change. It prints `files to be modified:` and the paths on drift and `no changes.` when clean, so a CI check must test the output, not the exit code.
