@@ -16,17 +16,16 @@
 """Scorer for configurable-record: score(answer) -> (status, evidence), status in pass / fail / n/a."""
 import re
 
-from lib.scoring import bal_code, strip_comments
+from lib.scoring import ballerina_code, strip_comments
 
-PRIMITIVE = {"string", "int", "decimal", "boolean"}
+SIMPLE = r"(?:string|int|decimal|boolean|float)(?:\[\])?"
 
 
 def score(answer):
-    code = strip_comments(bal_code(answer))
-    types = re.findall(r"\bconfigurable\s+([^=;]+?)\s+\w+\s*(?:=|;)", code)
-    if not types:
+    code = strip_comments(ballerina_code(answer))
+    if not re.search(r"\bconfigurable\b", code):
         return "n/a", "no configurable found: read by hand"
-    structured = [t.strip() for t in types if t.strip() not in PRIMITIVE]
-    if structured:
-        return "pass", f"structured configurable {structured[0]}"
-    return "fail", f"only {sorted(set(t.strip() for t in types))} configurables"
+    relay = re.search(r"\bconfigurable\s+(.+?)\s+relay\s*=", code, re.S)
+    if relay and not re.fullmatch(SIMPLE, relay.group(1).strip()):
+        return "pass", f"configurable {relay.group(1).strip()[:40]} relay"
+    return "fail", "the [relay] table is not bound to a record configurable named relay"

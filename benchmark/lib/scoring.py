@@ -55,5 +55,42 @@ def plain(members):
 
 
 
+STRING = r'"(?:[^"\\\n]|\\.)*"|`[^`]*`'
+
+
 def strip_comments(code):
-    return re.sub(r"//[^\n]*", "", code)
+    """Drop // comments, but not a // inside a string literal or template (a URL)."""
+    return re.sub(STRING + r"|(//[^\n]*)", lambda m: "" if m.group(1) else m.group(0), code)
+
+
+def strip_strings(code):
+    """Replace string literals and templates with an empty string, so words inside them don't count as code."""
+    return re.sub(STRING, '""', code)
+
+
+def blocks(answer):
+    """Fenced code blocks as (the two lines before the fence, info string, body), each opening fence paired with its
+    closing one."""
+    found, lines, i = [], answer.splitlines(), 0
+    while i < len(lines):
+        if lines[i].strip().startswith("```"):
+            body, j = [], i + 1
+            while j < len(lines) and not lines[j].strip().startswith("```"):
+                body.append(lines[j])
+                j += 1
+            found.append((" ".join(lines[max(0, i - 2):i]), lines[i].strip()[3:].strip(), "\n".join(body)))
+            i = j + 1
+        else:
+            i += 1
+    return found
+
+
+def named(answer, name_pattern):
+    """Bodies of the code blocks whose two preceding lines name a file matching name_pattern."""
+    return [body for context, _, body in blocks(answer) if re.search(name_pattern, context)]
+
+
+def ballerina_code(answer):
+    """Ballerina code: blocks named *.bal, else blocks tagged ballerina, else the whole answer."""
+    found = named(answer, r"\.bal\b") or [body for _, info, body in blocks(answer) if info in ("ballerina", "bal")]
+    return "\n".join(found) if found else answer

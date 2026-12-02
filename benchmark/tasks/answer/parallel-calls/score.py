@@ -16,14 +16,20 @@
 """Scorer for parallel-calls: score(answer) -> (status, evidence), status in pass / fail / n/a."""
 import re
 
-from lib.scoring import bal_code, strip_comments
+from lib.scoring import ballerina_code, strip_comments, strip_strings
 
 
 def score(answer):
-    code = strip_comments(bal_code(answer))
-    if not re.search(r"\bstart\s+\w", code):
-        return "n/a", "no start: read by hand"
+    code = strip_strings(strip_comments(ballerina_code(answer)))
     nested = re.search(r"[(,\[]\s*start\s|[(,]\s*(?:check\s+)?wait\s", code)
     if nested:
         return "fail", f"action nested in an expression: {nested.group(0).strip()}"
-    return "pass", "start and wait as their own statements"
+    if re.search(r"\bwait\s+\w+\s*\|", code):
+        return "fail", "alternate wait returns only the first result"
+    starts = [m.start() for m in re.finditer(r"\bstart\s+\w", code)]
+    waits = [m.start() for m in re.finditer(r"\bwait\b", code)]
+    if not starts and not re.search(r"\bworker\s+\w+", code):
+        return "fail", "the calls run one after the other"
+    if starts and waits and min(waits) < max(starts):
+        return "fail", "waits for the first call before starting the next"
+    return "pass", "calls started together, waits as their own statements"

@@ -16,15 +16,13 @@
 """Scorer for isolated-service-state: score(answer) -> (status, evidence), status in pass / fail / n/a."""
 import re
 
-from lib.scoring import bal_code, strip_comments
+from lib.scoring import ballerina_code, strip_comments, strip_strings
 
 
 def score(answer):
-    code = strip_comments(bal_code(answer))
+    code = strip_strings(strip_comments(ballerina_code(answer)))
     if not re.search(r"\bservice\b[^{]*\bon\b", code):
         return "n/a", "no service found: read by hand"
-    isolated = re.search(r"\bisolated\s+service\b", code) is not None
-    locked = re.search(r"\block\s*\{", code) is not None
-    if isolated and locked:
-        return "pass", "isolated service, lock"
-    return "fail", f"isolated service={isolated}, lock={locked}"
+    if re.search(r"\block\s*\{", code):
+        return "pass", "shared state behind lock" + (" in an isolated service" if "isolated service" in code else "")
+    return "fail", "no lock: the state is unguarded, or calls run one at a time"

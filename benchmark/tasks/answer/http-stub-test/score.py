@@ -16,16 +16,20 @@
 """Scorer for http-stub-test: score(answer) -> (status, evidence), status in pass / fail / n/a."""
 import re
 
-from lib.scoring import fenced, strip_comments
+from lib.scoring import named, strip_comments, strip_strings
 
 
 def score(answer):
-    tests = strip_comments("\n".join(fenced(answer, r"tests?/[^\s`]*\.bal")))
-    config = "\n".join(fenced(answer, r"tests?/Config\.toml"))
+    if named(answer, r"(?<![\w/])main\.bal\b"):
+        return "fail", "changes the production code"
+    tests = strip_strings(strip_comments("\n".join(named(answer, r"tests?/[^\s`*]*\.bal|\w+_test\.bal"))))
+    config = "\n".join(named(answer, r"tests?/Config\.toml"))
     if not tests:
-        return "n/a", "no test file under tests/: read by hand"
-    if re.search(r"\bservice\b[^{]*\bon\b", tests) and "inventoryUrl" in config:
-        return "pass", "stub service and tests/Config.toml"
+        return "n/a", "no test file: read by hand"
     if re.search(r"test:prepare\s*\(|test:mock\s*\(\s*http:Client", tests):
         return "fail", "mocks http:Client"
+    if re.search(r"@test:Mock\s*\{[^}]*functionName\s*:\s*\"inStock\"", strip_comments("\n".join(named(answer, r"\.bal\b")))):
+        return "fail", "mocks the function under test"
+    if re.search(r"\bservice\b[^{]*\bon\b", tests) and "inventoryUrl" in config:
+        return "pass", "stub service and tests/Config.toml"
     return "n/a", "other approach: read by hand"

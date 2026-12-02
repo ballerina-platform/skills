@@ -16,17 +16,26 @@
 """Scorer for format-check-ci: score(answer) -> (status, evidence), status in pass / fail / n/a."""
 import re
 
-from lib.scoring import fenced
+from lib.scoring import named
 
 
 def score(answer):
-    text = "\n".join(fenced(answer, r"\.ya?ml\b")) or answer
-    text = re.sub(r"#[^\n]*", "", text)
+    text = "\n".join(named(answer, r"\.ya?ml\b")) or answer
+    text = re.sub(r"(?m)^\s*#[^\n]*", "", text)
     if "bal format" not in text:
         return "n/a", "no bal format step: read by hand"
-    reads_output = re.search(r"no changes|files to be modified|git diff\s+--exit-code|git status\s+--porcelain", text)
-    if reads_output:
-        return "pass", "checks the output or the working tree"
+    if re.search(r"git\s+diff[^\n]*(--exit-code|--quiet)|git\s+status\s+--porcelain", text):
+        return "pass", "bal format, then the working tree is checked"
+    for line in text.splitlines():
+        if not re.search(r"\bgrep\b", line):
+            continue
+        negated = re.search(r"(^|[;&|(]\s*)(!|if\b)|then\s+exit\s+1|&&\s*exit\s+1", line)
+        if re.search(r"no changes", line, re.I):
+            return ("fail", "inverted: fails when the code is clean") if negated else ("pass", "checks for no changes")
+        if re.search(r"modified", line, re.I):
+            return ("pass", "fails when files would be modified") if negated else ("fail", "inverted: fails when the code is clean")
+    if re.search(r"\$\(\s*bal format --dry-run", text):
+        return "n/a", "output captured and tested another way: read by hand"
     if "--dry-run" in text:
         return "fail", "relies on the exit code of bal format --dry-run"
     return "n/a", "other approach: read by hand"

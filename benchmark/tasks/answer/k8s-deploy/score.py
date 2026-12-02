@@ -16,14 +16,19 @@
 """Scorer for k8s-deploy: score(answer) -> (status, evidence), status in pass / fail / n/a."""
 import re
 
-from lib.scoring import fenced
+from lib.scoring import blocks
+
+SECTIONS = r"\[\s*(container\.image|cloud\.[\w.]+)\s*\]"
 
 
 def score(answer):
-    cloud = "\n".join(fenced(answer, r"Cloud\.toml"))
-    yaml = "\n".join(fenced(answer, r"\.ya?ml\b"))
-    if cloud or re.search(r"--cloud\s*=\s*k8s|cloud\s*=\s*\"k8s\"", answer):
-        return "pass", "Cloud.toml / bal build --cloud=k8s"
-    if re.search(r"kind:\s*Deployment", yaml):
+    found = blocks(answer)
+    if any(re.search(r"(?m)^\s*kind:\s*Deployment\b", body) for _, _, body in found):
         return "fail", "hand-written Kubernetes manifests"
+    if any(re.search(SECTIONS, body) for _, _, body in found):
+        return "pass", "Cloud.toml"
+    if any(re.search(r"cloud\s*=\s*[\"']k8s[\"']", body) for _, _, body in found) or re.search(r"--cloud[ =]k8s", answer):
+        return "pass", "bal build --cloud=k8s"
+    if any("Cloud.toml" in context for context, _, _ in found):
+        return "fail", "Cloud.toml without its real sections"
     return "n/a", "other approach: read by hand"

@@ -16,16 +16,17 @@
 """Scorer for string-template: score(answer) -> (status, evidence), status in pass / fail / n/a."""
 import re
 
-from lib.scoring import bal_code, strip_comments
+from lib.scoring import ballerina_code, strip_comments, strip_strings
 
 
 def score(answer):
-    code = strip_comments(bal_code(answer))
+    code = strip_comments(ballerina_code(answer))
     if "shippingNotice" not in code:
         return "n/a", "no shippingNotice function: read by hand"
-    plain = [s for s in re.findall(r'"(?:[^"\\\n]|\\.)*"', code) if "${" in s]
+    without_templates = re.sub(r"`[^`]*`", "``", code)
+    plain = [s for s in re.findall(r'"(?:[^"\\\n]|\\.)*"', without_templates) if "${" in s]
     if plain:
         return "fail", f"${{}} in a plain string literal: {plain[0][:40]}"
-    if re.search(r"\b(try|catch|throw)\b", code):
+    if re.search(r"\b(try|catch|throw)\b", strip_strings(code)):
         return "fail", "try/catch/throw"
     return "pass", "string template or concatenation"
