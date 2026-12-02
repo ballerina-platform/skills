@@ -16,11 +16,11 @@
  * under the License.
  */
 
-import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const FRESH_STATE = { skill: false, rules: false, nudged: false, reminders: 0, rulesReminded: false, noBallerinaFiles: false };
+const FLAGS = ["skill", "rules", "nudged", "rulesReminded", "noBallerinaFiles"];
 
 export function readInput() {
     try {
@@ -30,61 +30,60 @@ export function readInput() {
     }
 }
 
-function statePath(sessionId) {
-    return join(tmpdir(), `ballerina-skill-${String(sessionId).replace(/[^\w-]/g, "")}.json`);
+function stateDir(sessionId) {
+    return join(tmpdir(), `ballerina-skill-${String(sessionId).replace(/[^\w-]/g, "")}`);
 }
 
-// The temp dir can be shared (Linux /tmp): trust only a regular file this user owns, never a planted link.
-function ownFile(path) {
+// The temp dir can be shared (Linux /tmp): trust only a directory this user owns, never a planted link.
+function ownDir(path) {
     try {
         const info = lstatSync(path);
-        return info.isFile() && (process.getuid === undefined || info.uid === process.getuid()) ? "own" : "foreign";
+        return info.isDirectory() && (process.getuid === undefined || info.uid === process.getuid()) ? "own" : "foreign";
     } catch {
         return "absent";
     }
 }
 
 export function loadState(sessionId) {
-    const path = statePath(sessionId);
+    const dir = stateDir(sessionId);
+    let names = [];
     try {
-        return ownFile(path) === "own" ? { ...FRESH_STATE, ...JSON.parse(readFileSync(path, "utf8")) } : { ...FRESH_STATE };
+        names = ownDir(dir) === "own" ? readdirSync(dir) : [];
     } catch {
-        return { ...FRESH_STATE };
+        // No state yet.
     }
+    return {
+        ...Object.fromEntries(FLAGS.map((flag) => [flag, names.includes(flag)])),
+        reminders: names.filter((name) => name.startsWith("reminder-")).length,
+    };
 }
 
 export function clearState(sessionId) {
-    const path = statePath(sessionId);
-    if (ownFile(path) === "own") {
-        rmSync(path, { force: true });
+    const dir = stateDir(sessionId);
+    if (ownDir(dir) === "own") {
+        rmSync(dir, { recursive: true, force: true });
     }
 }
 
-// Hooks for parallel tool calls run at once: write a whole new file and rename it, so a reader never sees half of one.
-function saveState(sessionId, state) {
-    const path = statePath(sessionId);
-    if (ownFile(path) === "foreign") {
+// Parallel tool calls run hooks at once: one create-only file per flag or reminder, so no write carries stale values.
+export function updateState(sessionId, changes) {
+    const dir = stateDir(sessionId);
+    try {
+        mkdirSync(dir, { mode: 0o700 });
+    } catch {
+        // Already there, or not ours: checked next.
+    }
+    if (ownDir(dir) !== "own") {
         return;
     }
-    const temp = `${path}.${process.pid}.tmp`;
-    try {
-        writeFileSync(temp, JSON.stringify(state), { mode: 0o600, flag: "wx" });
-        renameSync(temp, path);
-    } catch {
-        // A hook must never block the agent; losing the state only means an extra reminder.
-        try {
-            rmSync(temp, { force: true });
-        } catch {
-            // Not ours to remove.
+    for (const [key, value] of Object.entries(changes)) {
+        if (value) {
+            try {
+                writeFileSync(join(dir, key === "reminders" ? `reminder-${value}` : key), "", { flag: "wx" });
+            } catch {
+                // Already set. A hook must never block the agent.
+            }
         }
-    }
-}
-
-// Re-read just before writing and write only what changed, so concurrent hooks don't undo each other's flags.
-export function updateState(sessionId, changes) {
-    const state = loadState(sessionId);
-    if (Object.entries(changes).some(([key, value]) => state[key] !== value)) {
-        saveState(sessionId, { ...state, ...changes });
     }
 }
 

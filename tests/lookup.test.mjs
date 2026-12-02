@@ -46,6 +46,8 @@ before(() => {
     mkdirSync(join(skillDir, "scripts"), { recursive: true });
     copyFileSync(LOOKUP, join(skillDir, "scripts", "lookup.mjs"));
     write(join(skillDir, "SKILL.md"), "# Ballerina\n\n## Running\n\nRun the program with bal run.\n");
+    write(join(skillDir, "troubleshooting", "packages.md"),
+        "# Packages\n\n## Clear the cache\n\nRemove the folder.\n\n```bash\n# Wipe the entire local package cache\nrm -rf cache\n```\n");
     write(join(skillDir, "troubleshooting", "compiler.md"), "# Compiler\n\n## Common errors\n\n| `invalid record constructor: duplicate key 'X'` | Use the let form |\n");
     example("xmlns-declarations", "xmlns \"http://example.com\" as eg;\n", "xmlns declarations", "Bind a prefix to a namespace URL.");
     example("records", "type Person record {| string name; |};\n", "records", "A record has named fields.");
@@ -167,6 +169,33 @@ test("an example missing from the version tag is taken from master", async () =>
     }, { BAL_LOOKUP_HOME: balHome }, "example", "kafka-consumer");
     assert.equal(result.code, 0);
     assert.match(result.out, /from master/);
+});
+
+test("a comment inside a code block is not taken for a section heading", () => {
+    const { out } = lookup("wipe", "cache");
+    assert.match(out, /troubleshooting\/packages\.md:8 {2}\[Clear the cache\]/);
+});
+
+test("without local examples, the download still uses the installed version", async () => {
+    const refs = [];
+    const result = await lookupAgainst((request, response) => {
+        if (request.url.includes("/contents/")) {
+            refs.push(new URL(request.url, "http://x").searchParams.get("ref"));
+            response.end(JSON.stringify([{ name: "a.bal" }]));
+        } else {
+            response.end("// example\n");
+        }
+    }, { BAL_LOOKUP_HOME: join(skillDir, "ballerina-2201.13.0") }, "example", "kafka-consumer");
+    assert.equal(result.code, 0);
+    assert.deepEqual(refs, ["v2201.13.0"]);
+});
+
+test("an HTTP error from the example index is reported with its status, not as no network", async () => {
+    const result = await lookupAgainst((request, response) => {
+        response.statusCode = 503;
+        response.end("unavailable");
+    }, { BAL_LOOKUP_HOME: join(skillDir, "missing") }, "records");
+    assert.match(examplesPart(result.out), /HTTP 503/);
 });
 
 test("a search that starts with the word example still searches", () => {

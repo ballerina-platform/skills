@@ -6,7 +6,6 @@ Agent skills and plugins for Ballerina developers — language-server code intel
 
 - Ballerina 2201.12.0 (Swan Lake Update 12) or later, with `bal` available on the `PATH`.
 - Node.js 18 or later, for the activation hooks (Claude Code).
-- Claude Code 2.1.139 or later for those hooks: they use the `args` form that version added, and older versions skip them.
 - Recommended: the `bal discover` tool (Ballerina 2201.14.0 or later) for library lookups: `bal tool pull discover`.
   To skip a permission prompt per lookup, allow `Bash(bal discover:*)`. Without it, the skill reads the pulled
   package source instead.

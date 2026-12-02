@@ -18,6 +18,9 @@
 
 import { isBallerinaSkill, readInput, updateState } from "./session.mjs";
 
+// Only a whole read counts: no pipe into head, grep or the like, and no redirect or here-string into the file.
+const READS_ALL_RULES = /^\s*(cat|less|more|nl)\s(?![^#>]*<<)[^#>|]*ballerina\/code-rules\.md\b[^|]*$/;
+
 const input = readInput();
 const toolInput = input.tool_input ?? {};
 if (input.session_id) {
@@ -27,8 +30,9 @@ if (input.session_id) {
     }
     const path = (toolInput.file_path ?? "").replace(/\\/g, "/");
     const command = (toolInput.command ?? "").replace(/\\/g, "/");
-    if (/ballerina\/code-rules\.md\b/.test(path)
-        || /^\s*(cat|head|tail|sed|less|more|nl)\s(?![^|;&#>]*<<)[^|;&#>]*ballerina\/code-rules\.md\b/.test(command)) {
+    const wholeRead = toolInput.offset === undefined && toolInput.limit === undefined;
+    if ((/ballerina\/code-rules\.md\b/.test(path) && wholeRead)
+        || command.split(/&&|\|\||[;\n]/).some((segment) => READS_ALL_RULES.test(segment))) {
         changes.rules = true;
     }
     if (Object.keys(changes).length > 0) {

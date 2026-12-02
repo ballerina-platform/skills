@@ -38,11 +38,10 @@ function hasExamples(home) {
 
 function balHome() {
     if (process.env.BAL_LOOKUP_HOME !== undefined) {
-        return hasExamples(process.env.BAL_LOOKUP_HOME) ? process.env.BAL_LOOKUP_HOME : undefined;
+        return process.env.BAL_LOOKUP_HOME || undefined;
     }
     const result = spawnSync("bal", ["home"], { encoding: "utf8", shell: process.platform === "win32", timeout: 20000 });
-    const home = (result.stdout ?? "").trim().split(/\r?\n/).pop();
-    return hasExamples(home) ? home : undefined;
+    return (result.stdout ?? "").trim().split(/\r?\n/).pop() || undefined;
 }
 
 function versionOf(home) {
@@ -78,8 +77,11 @@ function searchSkill(words) {
             continue;
         }
         let heading = "(top)";
+        let fenced = false;
         readFileSync(file, "utf8").split(/\r?\n/).forEach((line, index) => {
-            if (/^#+ /.test(line)) {
+            if (/^\s*(```|~~~)/.test(line)) {
+                fenced = !fenced;
+            } else if (!fenced && /^#+ /.test(line)) {
                 heading = line.replace(/^#+ /, "");
             }
             const result = score(line);
@@ -138,6 +140,9 @@ function searchLocalExamples(home, words) {
 async function searchRemoteExamples(words) {
     const score = scorer(words);
     const response = await fetch(`${RAW_REPO}/master/examples/index.json`);
+    if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+    }
     const groups = await response.json();
     const hits = groups.flatMap((group) => group.samples ?? []).flatMap((sample) => {
         const result = score(`${sample.url} ${sample.name}`);
@@ -229,14 +234,14 @@ async function main(args) {
     console.log(searchSkill(words).join("\n") || "(no match)");
     console.log("\n== examples (print one: node lookup.mjs example <slug>)");
     const home = balHome();
-    if (home) {
+    if (hasExamples(home)) {
         console.log(searchLocalExamples(home, words).join("\n") || "(no match)");
         return;
     }
     try {
         console.log((await searchRemoteExamples(words)).join("\n") || "(no match)");
-    } catch {
-        console.log("(no local Ballerina and no network: see https://ballerina.io/learn/by-example/)");
+    } catch (error) {
+        console.log(`(no local examples, and the online index failed: ${error.message}. See https://ballerina.io/learn/by-example/)`);
     }
 }
 

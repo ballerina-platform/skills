@@ -17,8 +17,8 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
@@ -31,9 +31,12 @@ beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), "bal-hooks-"));
 });
 
+function hookEnv() {
+    return { ...process.env, TMPDIR: stateDir, TEMP: stateDir, TMP: stateDir, CLAUDE_PLUGIN_ROOT: "/plugin" };
+}
+
 function runHook(name, input) {
-    const env = { ...process.env, TMPDIR: stateDir, TEMP: stateDir, TMP: stateDir, CLAUDE_PLUGIN_ROOT: "/plugin" };
-    const result = spawnSync(process.execPath, [join(HOOKS, name)], { input: JSON.stringify(input), env, encoding: "utf8" });
+    const result = spawnSync(process.execPath, [join(HOOKS, name)], { input: JSON.stringify(input), env: hookEnv(), encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout;
 }
@@ -108,8 +111,18 @@ test("typing /ballerina counts as loading the skill", () => {
 
 test("reading the code rules through Bash counts", () => {
     runHook("mark.mjs", { session_id: "s1", tool_name: "Skill", tool_input: { skill: "ballerina:ballerina" } });
-    runHook("mark.mjs", { session_id: "s1", tool_name: "Bash", tool_input: { command: "cat < /p/skills/ballerina/code-rules.md | head -80" } });
+    runHook("mark.mjs", { session_id: "s1", tool_name: "Bash", tool_input: { command: "cd /p && cat < /p/skills/ballerina/code-rules.md" } });
     assert.equal(runHook("remind.mjs", { session_id: "s1", tool_name: "Write", tool_input: { file_path: "main.bal" } }), "");
+});
+
+test("reading part of the code rules does not count", () => {
+    runHook("mark.mjs", { session_id: "s1", tool_name: "Skill", tool_input: { skill: "ballerina:ballerina" } });
+    for (const command of ["cat < /p/skills/ballerina/code-rules.md | head -80", "head -40 /p/skills/ballerina/code-rules.md",
+        "sed -n '1,30p' /p/skills/ballerina/code-rules.md"]) {
+        runHook("mark.mjs", { session_id: "s1", tool_name: "Bash", tool_input: { command } });
+    }
+    runHook("mark.mjs", { session_id: "s1", tool_name: "Read", tool_input: { file_path: "/p/skills/ballerina/code-rules.md", limit: 40 } });
+    assert.match(reminderOf(runHook("remind.mjs", { session_id: "s1", tool_name: "Write", tool_input: { file_path: "main.bal" } })), /code-rules\.md/);
 });
 
 test("listing the code rules file does not count as reading it", () => {
@@ -129,7 +142,8 @@ test("a command that only starts with /ballerina does not count as loading the s
 test("the code rules reminder waits for a real .bal write, not a read or a build", () => {
     runHook("mark.mjs", { session_id: "s1", tool_name: "Skill", tool_input: { skill: "ballerina:ballerina" } });
     for (const command of ["cat main.bal && bal build 2>&1 | head -40", "cat main.bal > /tmp/copy.txt", "sed -n '1,9p' main.bal",
-        "grep -n \"dbClient->execute\" db.bal", "sed -i '' 's/name = \"work\"/name = \"orders\"/' Ballerina.toml && cat main.bal"]) {
+        "grep -n \"dbClient->execute\" db.bal", "sed -i '' 's/name = \"work\"/name = \"orders\"/' Ballerina.toml && cat main.bal",
+        "cat main.bal > main.bal.bak", "sed -n '/ -include/p' main.bal"]) {
         assert.equal(reminderOf(runHook("remind.mjs", { session_id: "s1", tool_name: "Bash", tool_input: { command } })), undefined, command);
     }
 });
@@ -138,7 +152,7 @@ test("redirects, tee, sed -i and script writes into a .bal file count as writes"
     const commands = ["cat <<'EOF' > src/main.bal\nimport ballerina/io;\nEOF", "echo x >> \"types.bal\"", "tee -a util.bal", "sed -i '' 's/a/b/' main.bal",
         "sed -i '' 's/x;$/y;/; s/c/d/' db.bal", "sed -i '' '1i\\\nimport ballerina/lang.value;\n' main.bal && bal run 2>&1 | tail -15",
         "perl -pi -e 's/xml receipts = /xml<xml:Element> receipts = /' main.bal && bal build 2>&1",
-        "python3 - <<'E'\np='main.bal'\ns=open(p).read()\nopen(p,'w').write(s)\nE"];
+        "python3 - <<'E'\np='main.bal'\ns=open(p).read()\nopen(p,'w').write(s)\nE", "cat > \"order service.bal\" <<EOF\nimport ballerina/io;\nEOF"];
     commands.forEach((command, index) => {
         const session = `w${index}`;
         runHook("mark.mjs", { session_id: session, tool_name: "Skill", tool_input: { skill: "ballerina:ballerina" } });
@@ -153,23 +167,51 @@ test("a MultiEdit of a .bal file and a command on Ballerina.toml both remind", (
 
 test("session end removes the session state", () => {
     runHook("mark.mjs", { session_id: "s1", tool_name: "Skill", tool_input: { skill: "ballerina" } });
-    assert.ok(existsSync(join(stateDir, "ballerina-skill-s1.json")));
+    assert.ok(existsSync(join(stateDir, "ballerina-skill-s1")));
     runHook("session-end.mjs", { session_id: "s1" });
-    assert.ok(!existsSync(join(stateDir, "ballerina-skill-s1.json")));
+    assert.ok(!existsSync(join(stateDir, "ballerina-skill-s1")));
 });
 
 test("a link planted at the state path is never followed", { skip: process.platform === "win32" }, () => {
-    const victim = join(stateDir, "victim.txt");
-    writeFileSync(victim, "keep");
-    symlinkSync(victim, join(stateDir, "ballerina-skill-s1.json"));
+    const victim = join(stateDir, "victim");
+    mkdirSync(victim);
+    writeFileSync(join(victim, "keep.txt"), "keep");
+    symlinkSync(victim, join(stateDir, "ballerina-skill-s1"));
     runHook("mark.mjs", { session_id: "s1", tool_name: "Skill", tool_input: { skill: "ballerina" } });
     runHook("session-end.mjs", { session_id: "s1" });
-    assert.equal(readFileSync(victim, "utf8"), "keep");
+    assert.deepEqual(readdirSync(victim), ["keep.txt"]);
 });
 
 test("a tool call that changes nothing writes no state", () => {
     runHook("mark.mjs", { session_id: "quiet", tool_name: "Read", tool_input: { file_path: "/p/main.bal" } });
-    assert.equal(existsSync(join(stateDir, "ballerina-skill-quiet.json")), false);
+    assert.equal(existsSync(join(stateDir, "ballerina-skill-quiet")), false);
+});
+
+function runHookAsync(name, input) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, [join(HOOKS, name)], { env: hookEnv(), stdio: ["pipe", "ignore", "inherit"] });
+        child.on("error", reject).on("exit", resolve);
+        child.stdin.end(JSON.stringify(input));
+    });
+}
+
+test("hooks running at once for parallel tool calls keep each other's flags", async () => {
+    const sessions = Array.from({ length: 20 }, (_, index) => `p${index}`);
+    await Promise.all(sessions.flatMap((session) => [
+        runHookAsync("mark.mjs", { session_id: session, tool_name: "Skill", tool_input: { skill: "ballerina" } }),
+        runHookAsync("remind.mjs", { session_id: session, tool_name: "Write", tool_input: { file_path: "main.bal" } }),
+    ]));
+    for (const session of sessions) {
+        const reminder = reminderOf(runHook("remind.mjs", { session_id: session, tool_name: "Write", tool_input: { file_path: "main.bal" } }));
+        assert.doesNotMatch(reminder ?? "", /Load the `ballerina` skill/, session);
+    }
+});
+
+test("quoted text that mentions bal or Ballerina.toml is not a bal command", () => {
+    for (const command of ["git commit -m \"docs: explain bal build flags\"", "echo 'edit Ballerina.toml next'"]) {
+        assert.equal(runHook("remind.mjs", { session_id: command, tool_name: "Bash", tool_input: { command } }), "", command);
+    }
+    assert.ok(reminderOf(runHook("remind.mjs", { session_id: "cd", tool_name: "Bash", tool_input: { command: "cd \"my app\" && bal build" } })));
 });
 
 test("a folder without Ballerina files is listed once per session", () => {

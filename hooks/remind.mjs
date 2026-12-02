@@ -21,13 +21,17 @@ import { loadState, readInput, updateState } from "./session.mjs";
 
 const MAX_SKILL_REMINDERS = 3;
 const BAL_COMMAND = /(^|[\s;&|(])bal\s+(?!(version|help|home)\b)[a-z]/;
-const REDIRECT_TO_BAL = /(>>?|\btee(\s+-a)?)\s*[^\s<>]*\.bal\b/;
+const REDIRECT_TO_BAL = /(>>?|\btee(\s+-a)?)\s*[^\s<>]*\.bal(?![\w.])/;
 // Agents also edit .bal files from Python or Node one-liners.
 const SCRIPT_WRITE = /\bopen\([^)]*,\s*["'][wa]|\.write_text\(|writeFileSync\(/;
 
+// Quoted text becomes one word, so its spaces, separators and redirects no longer split, chain or redirect anything.
+function unquote(command) {
+    return command.replace(/'[^']*'|"[^"]*"/g, (quoted) => quoted.slice(1, -1).replace(/[\s;&|<>]/g, "_"));
+}
+
 function bashWritesBal(command) {
-    // Quoted text is kept as words, but its separators and redirects no longer split or redirect anything.
-    const unquoted = command.replace(/'[^']*'|"[^"]*"/g, (quoted) => quoted.slice(1, -1).replace(/[;&|<>\n]/g, " "));
+    const unquoted = unquote(command);
     const writesSegment = unquoted.split(/&&|\|\||[;|\n]/).some((segment) => {
         const words = segment.trim().split(/\s+/);
         const inPlaceEditor = words.includes("sed") || words.includes("perl");
@@ -45,7 +49,8 @@ const filePath = String(toolInput.file_path ?? "");
 const command = String(toolInput.command ?? "");
 const writesBal = ["Write", "Edit", "MultiEdit"].includes(input.tool_name) ? filePath.endsWith(".bal")
     : input.tool_name === "Bash" && bashWritesBal(command);
-const touchesBallerina = writesBal || (input.tool_name === "Bash" && (BAL_COMMAND.test(command) || /Ballerina\.toml/.test(command)));
+const plain = unquote(command);
+const touchesBallerina = writesBal || (input.tool_name === "Bash" && (BAL_COMMAND.test(plain) || /\bBallerina\.toml/.test(plain)));
 
 if (input.session_id && touchesBallerina) {
     const state = loadState(input.session_id);
