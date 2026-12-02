@@ -166,3 +166,27 @@ test("a link planted at the state path is never followed", { skip: process.platf
     runHook("session-end.mjs", { session_id: "s1" });
     assert.equal(readFileSync(victim, "utf8"), "keep");
 });
+
+test("a tool call that changes nothing writes no state", () => {
+    runHook("mark.mjs", { session_id: "quiet", tool_name: "Read", tool_input: { file_path: "/p/main.bal" } });
+    assert.equal(existsSync(join(stateDir, "ballerina-skill-quiet.json")), false);
+});
+
+test("a folder without Ballerina files is listed once per session", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "bal-cwd-"));
+    assert.equal(runHook("prompt-nudge.mjs", { session_id: "s1", prompt: "tidy the notes", cwd }), "");
+    writeFileSync(join(cwd, "main.bal"), "");
+    assert.equal(runHook("prompt-nudge.mjs", { session_id: "s1", prompt: "tidy the notes again", cwd }), "");
+    assert.match(runHook("prompt-nudge.mjs", { session_id: "s2", prompt: "tidy the notes", cwd }), /ballerina/);
+});
+
+test("any bal subcommand asks for the skill, except version, help and home", () => {
+    for (const command of ["bal xsd schema.xsd", "bal openapi -i api.yaml", "bal persist generate"]) {
+        const output = runHook("remind.mjs", { session_id: command, tool_name: "Bash", tool_input: { command } });
+        assert.match(reminderOf(output) ?? "", /Load the `ballerina` skill/, command);
+    }
+    for (const command of ["bal version", "bal help build"]) {
+        assert.equal(runHook("remind.mjs", { session_id: command, tool_name: "Bash", tool_input: { command } }), "", command);
+    }
+});
+

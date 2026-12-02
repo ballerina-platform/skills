@@ -16,11 +16,11 @@
  * under the License.
  */
 
-import { lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const FRESH_STATE = { skill: false, rules: false, nudged: false, reminders: 0, rulesReminded: false };
+const FRESH_STATE = { skill: false, rules: false, nudged: false, reminders: 0, rulesReminded: false, noBallerinaFiles: false };
 
 export function readInput() {
     try {
@@ -60,15 +60,31 @@ export function clearState(sessionId) {
     }
 }
 
-export function saveState(sessionId, state) {
+// Hooks for parallel tool calls run at once: write a whole new file and rename it, so a reader never sees half of one.
+function saveState(sessionId, state) {
     const path = statePath(sessionId);
-    const owner = ownFile(path);
+    if (ownFile(path) === "foreign") {
+        return;
+    }
+    const temp = `${path}.${process.pid}.tmp`;
     try {
-        if (owner !== "foreign") {
-            writeFileSync(path, JSON.stringify(state), { mode: 0o600, flag: owner === "own" ? "w" : "wx" });
-        }
+        writeFileSync(temp, JSON.stringify(state), { mode: 0o600, flag: "wx" });
+        renameSync(temp, path);
     } catch {
         // A hook must never block the agent; losing the state only means an extra reminder.
+        try {
+            rmSync(temp, { force: true });
+        } catch {
+            // Not ours to remove.
+        }
+    }
+}
+
+// Re-read just before writing and write only what changed, so concurrent hooks don't undo each other's flags.
+export function updateState(sessionId, changes) {
+    const state = loadState(sessionId);
+    if (Object.entries(changes).some(([key, value]) => state[key] !== value)) {
+        saveState(sessionId, { ...state, ...changes });
     }
 }
 

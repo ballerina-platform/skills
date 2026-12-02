@@ -163,8 +163,11 @@ function printCode(files) {
 
 async function remoteFiles(slug, ref) {
     const listing = await fetch(`${BBE_REPO.replace("https://github.com/", "https://api.github.com/repos/")}/contents/examples/${slug}?ref=${ref}`);
+    if (listing.status === 404) {
+        return ref === "master" ? [] : remoteFiles(slug, "master");
+    }
     if (!listing.ok) {
-        return [];
+        throw new Error(`listing: HTTP ${listing.status}`);
     }
     const names = (await listing.json()).map((entry) => entry.name);
     return Promise.all(names.filter((name) => /\.(bal|md)$/.test(name)).sort().map(async (name) => {
@@ -206,13 +209,14 @@ async function printExample(slug, explain) {
 }
 
 async function main(args) {
-    if (args[0] === "example") {
-        if (!args[1]) {
+    const operands = args.filter((arg) => arg !== "--explain");
+    if (operands[0] === "example" && operands.length <= 2) {
+        if (!operands[1]) {
             console.error("Usage: node lookup.mjs example <slug> [--explain]");
             process.exitCode = 2;
             return;
         }
-        await printExample(basename(args[1]), args.includes("--explain"));
+        await printExample(basename(operands[1]), args.includes("--explain"));
         return;
     }
     const words = args.join(" ").toLowerCase().split(/\s+/).filter((word) => word.length > 1 && !STOP_WORDS.has(word));

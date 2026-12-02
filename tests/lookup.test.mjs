@@ -136,3 +136,48 @@ test("an example with a file that fails to download fails instead of printing pa
     assert.equal(result.code, 1);
     assert.equal(result.stdout, "");
 });
+
+async function lookupAgainst(handler, env, ...args) {
+    const server = createServer(handler);
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const fullEnv = { ...process.env, BAL_LOOKUP_REPO: `http://127.0.0.1:${server.address().port}/x`, ...env };
+    const result = await new Promise((resolve) => execFile(process.execPath, [join(skillDir, "scripts", "lookup.mjs"), ...args],
+        { env: fullEnv }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, out: stdout, err: stderr })));
+    server.close();
+    return result;
+}
+
+test("a failed example listing is reported as a download failure, not a missing example", async () => {
+    const result = await lookupAgainst((request, response) => {
+        response.statusCode = 403;
+        response.end("rate limited");
+    }, { BAL_LOOKUP_HOME: join(skillDir, "missing") }, "example", "records");
+    assert.equal(result.code, 1);
+    assert.match(result.err, /couldn't be downloaded/);
+});
+
+test("an example missing from the version tag is taken from master", async () => {
+    const result = await lookupAgainst((request, response) => {
+        if (request.url.includes("/contents/")) {
+            response.statusCode = request.url.endsWith("ref=master") ? 200 : 404;
+            response.end(JSON.stringify([{ name: "a.bal" }]));
+        } else {
+            response.end(request.url.includes("/master/") ? "// from master\n" : "// wrong ref\n");
+        }
+    }, { BAL_LOOKUP_HOME: balHome }, "example", "kafka-consumer");
+    assert.equal(result.code, 0);
+    assert.match(result.out, /from master/);
+});
+
+test("a search that starts with the word example still searches", () => {
+    const { code, out } = lookup("example", "records", "fields");
+    assert.equal(code, 0);
+    assert.match(out, /== this skill/);
+});
+
+test("--explain before the slug still prints that example", () => {
+    const { code, out } = lookup("example", "--explain", "records");
+    assert.equal(code, 0);
+    assert.match(out, /type Person record/);
+});
+

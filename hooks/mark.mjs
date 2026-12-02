@@ -16,20 +16,22 @@
  * under the License.
  */
 
-import { isBallerinaSkill, loadState, readInput, saveState } from "./session.mjs";
+import { isBallerinaSkill, readInput, updateState } from "./session.mjs";
 
 const input = readInput();
 const toolInput = input.tool_input ?? {};
 if (input.session_id) {
-    const state = loadState(input.session_id);
+    const changes = {};
     if (input.tool_name === "Skill" && isBallerinaSkill(toolInput.skill ?? toolInput.name)) {
-        state.skill = true;
+        changes.skill = true;
     }
     const path = (toolInput.file_path ?? "").replace(/\\/g, "/");
     const command = (toolInput.command ?? "").replace(/\\/g, "/");
     if (/ballerina\/code-rules\.md\b/.test(path)
         || /^\s*(cat|head|tail|sed|less|more|nl)\s[^|;&#>]*ballerina\/code-rules\.md\b/.test(command)) {
-        state.rules = true;
+        changes.rules = true;
     }
-    saveState(input.session_id, state);
+    if (Object.keys(changes).length > 0) {
+        updateState(input.session_id, changes);
+    }
 }
