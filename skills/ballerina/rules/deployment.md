@@ -3,19 +3,21 @@
 Read when packaging or deploying a service to Docker or Kubernetes.
 
 1. Run and test it with `bal run` and `bal test` first.
-2. Generate the artifacts rather than writing them: `bal build --cloud=docker` writes
-   `target/docker/<package>/Dockerfile` and builds the image; `bal build --cloud=k8s` also writes
-   `target/kubernetes/<package>/<package>.yaml` (Deployment, Service, a ConfigMap from `Config.toml`, an autoscaler).
-   Without Docker, `buildImage = false` under `[settings]` in `Cloud.toml` writes the files without the image.
-3. Describe the deployment in `Cloud.toml` next to `Ballerina.toml`: the image (`[container.image]`), resources and
+2. Describe the deployment in `Cloud.toml` next to `Ballerina.toml`: the image (`[container.image]`), resources and
    replicas (`[cloud.deployment]`, `[cloud.deployment.autoscaling]`), probes, config files and secrets. Reference: the
    Kubernetes section of [troubleshooting/deployment.md](../troubleshooting/deployment.md).
-4. Supply configuration at run time, never in the image: `Config.toml` as a ConfigMap or Secret
+3. Supply configuration at run time, never in the image: `Config.toml` as a ConfigMap or Secret
    (`[[cloud.config.files]]`, `[[cloud.secret.files]]` for secret values), or environment variables
    (`BAL_CONFIG_VAR_<NAME>`, `BAL_CONFIG_FILES`, `BAL_CONFIG_DATA`).
-5. Add a health resource (e.g. `get health/ready`) and point `[cloud.deployment.probes.readiness]` at it.
-6. Push the image, `kubectl apply -f target/kubernetes/<package>`, then check that the pods are ready and the endpoint
-   answers.
+4. Add a health resource (e.g. `get health/ready`) and point `[cloud.deployment.probes.readiness]` at it.
+5. Then generate the artifacts rather than writing them; the build reads `Cloud.toml` and the code, so build again after
+   changing either. `bal build --cloud=docker` writes `target/docker/<package>/Dockerfile` and builds the image;
+   `bal build --cloud=k8s` also writes `target/kubernetes/<package>/<package>.yaml` (Deployment, Service, a ConfigMap
+   from `Config.toml`, an autoscaler). Without Docker, `buildImage = false` under `[settings]` in `Cloud.toml` writes the
+   files without the image.
+6. Kubernetes (after `bal build --cloud=k8s`): push the image, `kubectl apply -f target/kubernetes/<package>`, then check
+   that the pods are ready and the endpoint answers. Docker only: run the image (`docker run -p 9090:9090 <image>`);
+   there is nothing to apply.
 
 When the user asks for a `Dockerfile` itself, write it: its base image needs the distribution's Java
 (`eclipse-temurin:25-jre` for 2201.14; see the Docker section of
