@@ -56,6 +56,7 @@ The part in braces names the module that raised the error: `{ballerina}` is the 
 | `{ballerina}TypeCastError`               | `<MyType>value` where the value is not a `MyType`, including `()`    | Replace `<T>val` with `if val is T { ... }` or `value:ensureType(val)`                   |
 | `{ballerina}DivisionByZero`              | Integer division or `%` by zero                                      | Check the divisor first                                                                   |
 | `{ballerina}StackOverflow`               | Recursive function missing a base case                               | Add the base case, or switch to an iterative form                                         |
+| `{ballerina}NullReferenceException`     | A non-nilable field holds `()`: a record bound from a SQL row with no matching column ([sql.md](sql.md)) | Select a column for every required field, or declare the field optional or nilable |
 | `{ballerina}JSONOperationError`          | Field access on a `json` value that is not a mapping (`five.a`)      | Check the shape before drilling in, or convert to a record first                         |
 | `{ballerina/lang.int}NumberParsingError` | `int:fromString("abc")` (`float:`/`decimal:` have their own)         | Handle the `error` the function returns; validate input before converting                |
 | `{ballerina/lang.array}IndexOutOfRange`  | An index below 0 or past the end of an array or tuple                | Guard with `if i >= 0 && i < arr.length()`                                                |

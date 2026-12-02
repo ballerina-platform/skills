@@ -16,11 +16,15 @@ Use `http:NotImplemented` as a placeholder return type initially, then implement
 
 Return an error status with a body by casting the literal: `return <http:NotFound>{body: {message: "item not found"}};`.
 An untyped `{body: ...}` is ambiguous when the signature returns more than one status type. Declare every status the
-resource returns (`returns Item|http:NotFound|http:Conflict`); don't build an `http:Response` by hand.
+resource returns (`returns Item|http:NotFound|http:Conflict`); for these error statuses, don't build an
+`http:Response` by hand.
 
-Declare services `isolated`: a resource that isn't is not called concurrently. Keep mutable state in one `isolated`
-variable (a record) or service field, touch it only inside `lock`, and copy values out with `.clone()`. One `lock` may
-use one such variable; read another in its own `lock` first.
+Keep mutable state in one module variable (a record) or a `private` field of an `isolated` service, touch it only
+inside `lock`, and copy values in and out with `.clone()`. The compiler then treats the resources as `isolated` and
+calls them concurrently; declare the service `isolated` so that a missed access is a compile error. If state is touched
+outside `lock`, the compiler only hints *concurrent calls will not be made to this method* and runs calls one at a
+time, and they still interleave at blocking calls, so updates can be lost. One `lock` may use one such variable; read
+another in its own `lock` first.
 
 A `post` resource that returns a plain value (`string`, `json`, a record), or answers through `http:Caller` with one, responds `201 Created`; one that returns nothing responds `202 Accepted`. When callers expect `200` (the endpoint replaces an existing one, or creates nothing), return `http:Ok` (set its `mediaType` when the content type matters) or an `http:Response`.
 
@@ -41,7 +45,14 @@ Before writing an `http:Client` for a product's API, look for its connector (SKI
 
 ## Client resilience
 
-For idempotent calls (`GET`, `PUT`, `DELETE`, or a write the API deduplicates by an idempotency key), configure retries on the client — do not hand-write a retry loop with `runtime:sleep`.
+For idempotent calls (`GET`, `PUT`, `DELETE`, or a write the API deduplicates by an idempotency key), configure retries on the client — do not hand-write a retry loop with `runtime:sleep`:
+
+```ballerina
+http:Client partnerClient = check new (partnerBaseUrl,
+    timeout = 30,
+    retryConfig = {count: 2, interval: 1, backOffFactor: 2.0, maxWaitInterval: 20, statusCodes: [500, 502, 503, 504]}
+);
+```
 
 `bal discover type RetryConfig -p ballerina/http --output-format text` shows the fields. What they do is easy to get wrong:
 

@@ -11,10 +11,15 @@ Read when packaging or deploying a service to Docker or Kubernetes.
    replicas (`[cloud.deployment]`, `[cloud.deployment.autoscaling]`), probes, config files and secrets. Reference: the
    Kubernetes section of [troubleshooting/deployment.md](../troubleshooting/deployment.md).
 4. Supply configuration at run time, never in the image: `Config.toml` as a ConfigMap or Secret
-   (`[[cloud.config.files]]`), or environment variables (`BAL_CONFIG_VAR_<NAME>`, `BAL_CONFIG_FILES`, `BAL_CONFIG_DATA`).
+   (`[[cloud.config.files]]`, `[[cloud.secret.files]]` for secret values), or environment variables
+   (`BAL_CONFIG_VAR_<NAME>`, `BAL_CONFIG_FILES`, `BAL_CONFIG_DATA`).
 5. Add a health resource (e.g. `get health/ready`) and point `[cloud.deployment.probes.readiness]` at it.
 6. Push the image, `kubectl apply -f target/kubernetes/<package>`, then check that the pods are ready and the endpoint
    answers.
+
+When the user asks for a `Dockerfile` itself, write it: its base image needs the distribution's Java
+(`eclipse-temurin:25-jre` for 2201.14; see the Docker section of
+[troubleshooting/deployment.md](../troubleshooting/deployment.md)).
 
 A native image: `bal build --graalvm` (needs GraalVM); see the GraalVM section of
 [troubleshooting/deployment.md](../troubleshooting/deployment.md).

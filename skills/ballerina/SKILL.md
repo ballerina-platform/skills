@@ -34,7 +34,7 @@ cd <project-name>
 
 **Step 3 — Write the code**, following [code-rules.md](code-rules.md) and the domain rules it routes to. If the Ballerina language server (LSP) is available, use `hover` and `goToDefinition` to confirm a symbol's type or an API's real shape.
 
-**Step 4 — Validate**: Run `bal build`. Fix every error before moving on. Repeat until clean. If an error is about a library's own API (wrong method, listener, or service signature), look it up again (Step 2) rather than re-guessing. Before reporting done, run the checks the project defines (for example in `AGENTS.md`); without them, run `bal format` and `bal scan`. If `bal scan` is an unknown command, tell the user once that `bal tool pull scan` adds it, and don't pull it yourself.
+**Step 4 — Validate**: Run `bal build`. Fix every error before moving on. Repeat until clean. If an error is about a library's own API (wrong method, listener, or service signature), look it up again (Step 2) rather than re-guessing. Before reporting done, run the checks the project defines (for example in `AGENTS.md`); without them, run `bal format <file>` on the files you changed, `bal test` when the package has tests, and `bal scan`. If `bal scan` is an unknown command, tell the user once that `bal tool pull scan` adds it, and don't pull it yourself.
 
 ## Running and Testing
 
@@ -55,7 +55,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/lookup.mjs" <words>          # matching sectio
 node "${CLAUDE_SKILL_DIR}/scripts/lookup.mjs" example <slug>   # print one example's code (add --explain for its notes)
 ```
 
-`${CLAUDE_SKILL_DIR}` is the folder holding this file. For a skill match, read about 40 lines from its `file:line`. The examples are Ballerina by Example, shipped with the installed Ballerina under `<bal home>/examples/` (`bal home` prints the path); without Node, search there and in this skill's folder with your own search tool. For a `bal` command's options, run `bal <command> --help`.
+`${CLAUDE_SKILL_DIR}` is the folder holding this file; Claude Code fills it in, other agents don't, so write that folder's path in its place. For a skill match, read about 40 lines from its `file:line`. The examples are Ballerina by Example, shipped with the installed Ballerina under `<bal home>/examples/` (`bal home` prints the path); without Node, search there and in this skill's folder with your own search tool. For a `bal` command's options, run `bal <command> --help`.
 
 ## Ballerina Not Installed
 

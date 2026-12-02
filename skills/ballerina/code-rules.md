@@ -23,7 +23,7 @@ Required rules for their domain, kept out of this file so you load only what app
 ## Structure
 
 - Define `configurable` variables for all external values (API keys, hosts, ports, credentials).
-  - Any `anydata` type works: `float`, arrays, maps and records too. Group related settings in a record; a `[server]` table in `Config.toml` binds to `configurable Server server = ?;`.
+  - Any `anydata` type works: `float`, arrays, maps and records too. Group related settings in a record; a `[server]` table in `Config.toml` binds to `configurable Server server = ?;`. Values meant to come from environment variables (`BAL_CONFIG_VAR_*`) stay simple top-level configurables.
   - Never assign hardcoded default values to configurables.
 - Initialize clients at module level, before any function or service declarations.
 - Declare listeners with the `listener` keyword (`listener foo:Listener lsn = new (config);`), not a `final` variable — `service ... on lsn` attachment requires it; a `final foo:Listener` fails to compile. Declare listeners and attach services statically at module level, never at runtime.
@@ -48,7 +48,7 @@ Required rules for their domain, kept out of this file so you load only what app
 
 - Dot notation (`.`) for normal functions. Arrow notation (`->`) for remote and resource functions.
 - Resource function invocation: `clientVar->/path/["param"].get(key="value")`
-- Always use **named arguments**: `client->post("/path", message = payload)` — never positional.
+- Pass optional and later arguments by **name**: `client->post("/path", message = payload)`. A single or first required argument may stay positional (`caller->ack(message)`, `xmldata:parseBytes(bytes)`).
 - A remote call (`->`) may stand alone, be the whole right-hand side of an assignment, or be returned — `return c->get("/a");` is fine. It may **not** appear nested inside a larger expression: `io:println(check c->get("/a"))` fails with *action invocation as an expression not allowed here*. Assign it to a variable first.
 - `start` and `wait` are actions too: `futures.push(start fetch())` and `test:assertEquals(check wait f, 1)` fail the same way. Write `future<int> f = start fetch();` and `int value = check wait f;` as their own statements.
 
