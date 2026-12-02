@@ -6,11 +6,15 @@ Read before writing code against a connector or library.
 
 - Start with `bal discover search "<words>" --output-format text` or
   `bal discover package <org>/<name> --output-format text`, then run the `Next:` commands it prints.
-- Ask one question per call: `client <Name>`, `method <name> --client <Name>`, `type <Name>`, or `service` for a
-  listener's service type (it lists the methods to implement and their rules), each with `-p <org>/<name>` and
-  `--output-format text`. Run one command per shell call, or separate several with `;` (not `&&`, which Windows
-  PowerShell 5.1 rejects).
-- Narrow a long listing with `--filter <keyword>` rather than paging.
+- Ask one question per call: `client <Name>`, `method <name> --client <Name>`, `resource <path> --client <Name>
+  --accessor <verb>` (REST-style connectors are mostly resource methods, which `method` doesn't reach; `resource
+  --client <Name>` lists the paths), `type <Name>`, or `service` for a listener's service type (it lists the methods
+  to implement and their rules), each with `-p <org>/<name>` and `--output-format text`. Run one command per shell
+  call, or separate several with `;` (not `&&`, which Windows PowerShell 5.1 rejects).
+- `readme` prints the package README (`readme "<title>"` for one section). Read it when a service type's body is empty
+  (`service object { }`): a compiler plugin checks the remote methods, and the README lists them.
+- Narrow a long listing with `--filter <keyword>` rather than paging. Add `--module <name>` for a submodule, and
+  `--refresh` when a name that should exist isn't found.
 - Run it from the project folder, and check again after the first `bal build`: outside a project it reads the latest
   version on Central, which may differ from the one the build resolves (`Dependencies.toml`).
 - Copy signatures verbatim; never invent them. `bal discover <noun> --help` shows a noun's options.
