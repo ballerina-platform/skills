@@ -28,6 +28,8 @@ Process them in order:
 | `variable 'X' is not initialized`                          | Read before assignment                                             | Initialize at declaration or change the type to nilable (`X?`)   |
 | `cannot use type 'X' as a 'readonly'`                      | Mutable value where the API expects immutable                      | Call `.cloneReadOnly()` or declare the value as `readonly`       |
 | `invalid access of mutable storage in 'isolated' function` | Concurrency isolation violation inside an `isolated` function      | Wrap the access in `lock { ... }` or remove the shared mutability |
+| `cannot access more than one variable for which usage is restricted in a single 'lock' statement` | Two `isolated` variables in one `lock` | Keep the shared state in one `isolated` record, or read the other variable in its own `lock` first |
+| `invalid attempt to transfer out a value from a 'lock' statement with restricted variable usage: expected an isolated expression` | A mutable value from an `isolated` variable leaves the `lock` | Copy it out with `.clone()`, or keep it `readonly` |
 | `invalid token 'X'` then `missing identifier` (later `$missingNode$`) | `X` is a keyword used as a field or variable name                 | Quote it: `'X` (a JSON key `X` still binds)                      |
 | `invalid record constructor: duplicate key 'X'`            | A spread already supplies field `X`, then `X` is given again       | Leave `X` out of the spread: `let T {X: _, ...rest} = r in {...rest, X: v}`; or, for a mutable record, `clone()` it and assign `X` |
 

@@ -18,12 +18,12 @@ Required rules for their domain, kept out of this file so you load only what app
 | More than one package in the repo, or a service **plus** a `main` | [rules/workspace.md](rules/workspace.md) |
 | The program connects to a broker, database, or other external server | [rules/integration-testing.md](rules/integration-testing.md) |
 | Writing tests — only when the user asked for them | [rules/tests.md](rules/tests.md) |
-| A `Dockerfile`, or packaging for Docker or Kubernetes | the Docker and Kubernetes sections of [troubleshooting/deployment.md](troubleshooting/deployment.md) |
+| A `Dockerfile`, or packaging or deploying to Docker or Kubernetes | [rules/deployment.md](rules/deployment.md) |
 
 ## Structure
 
 - Define `configurable` variables for all external values (API keys, hosts, ports, credentials).
-  - Allowed types: `string`, `int`, `decimal`, `boolean` only.
+  - Any `anydata` type works: `float`, arrays, maps and records too. Group related settings in a record; a `[server]` table in `Config.toml` binds to `configurable Server server = ?;`.
   - Never assign hardcoded default values to configurables.
 - Initialize clients at module level, before any function or service declarations.
 - Declare listeners with the `listener` keyword (`listener foo:Listener lsn = new (config);`), not a `final` variable — `service ... on lsn` attachment requires it; a `final foo:Listener` fails to compile. Declare listeners and attach services statically at module level, never at runtime.
@@ -37,7 +37,7 @@ Required rules for their domain, kept out of this file so you load only what app
 - If a return typedesc is marked `<>` in API docs, define a custom record for the expected data shape.
 - If a parameter type is `record {|anydata...;|}`, define or reuse an explicit named record — do not pass an anonymous literal.
 - If a return type is `record {|anydata...;|}`, decide the shape, declare a named record, and assign to it.
-- Do not invoke a method on a field-access expression, and do not narrow an optional or union-typed field in place — assign the field to a typed variable first, then use that variable. Plain reads (`if order.status == "NEW"`) need no intermediate.
+- Do not narrow an optional or union-typed field in place — narrowing does not apply to field access. Assign the field to a typed variable first, then use that variable. Plain reads and method calls on a field (`if order.status == "NEW"`, `person.name.toUpperAscii()`) need no intermediate.
 
 ## Identifiers
 
@@ -50,6 +50,7 @@ Required rules for their domain, kept out of this file so you load only what app
 - Resource function invocation: `clientVar->/path/["param"].get(key="value")`
 - Always use **named arguments**: `client->post("/path", message = payload)` — never positional.
 - A remote call (`->`) may stand alone, be the whole right-hand side of an assignment, or be returned — `return c->get("/a");` is fine. It may **not** appear nested inside a larger expression: `io:println(check c->get("/a"))` fails with *action invocation as an expression not allowed here*. Assign it to a variable first.
+- `start` and `wait` are actions too: `futures.push(start fetch())` and `test:assertEquals(check wait f, 1)` fail the same way. Write `future<int> f = start fetch();` and `int value = check wait f;` as their own statements.
 
 ## Type Safety
 
@@ -88,3 +89,13 @@ Required rules for their domain, kept out of this file so you load only what app
 - When a comparison of codes or identifiers must ignore case, use `equalsIgnoreCaseAscii()` against each known value. Don't normalise with `toLowerAscii()`/`toUpperAscii()`: as of 2201.14 (lang#44860) they also convert non-ASCII letters and follow the JVM locale, so a non-ASCII look-alike of a letter can match.
 - `int:fromString` and `decimal:fromString` accept other scripts' digits (`"١٢٣"` gives `123`, as of 2201.14, lang#44921). When input must be ASCII, check ``re `[+-]?[0-9]+(\.[0-9]+)?`.isFullMatch(text)`` first; `\d` matches other scripts' digits too.
 - `//` is the only comment form — Ballerina has no `/* */` block comments (`invalid token '/*'`). `#` introduces documentation.
+- Constructs from other languages and their Ballerina form (the compiler's errors don't name it):
+
+  | Elsewhere | Ballerina |
+  | --------- | --------- |
+  | `try`/`catch`, `throw` | `check`, `do { ... } on fail error e { ... }`, `return error("...")` |
+  | `async`/`await` | `future<T> f = start fn();` then `T v = check wait f;` |
+  | C-style `for` | `foreach int i in 0 ..< n` |
+  | `extends`, generics | object type inclusion (`*Named;`), union types, `typedesc` parameters |
+  | `users/{id}` resource path | `users/[string id]` |
+  | `"Hello ${name}"` | ``string `Hello ${name}` `` — in a `"..."` literal `${name}` stays literal text, with no error |

@@ -1,0 +1,20 @@
+# Deployment Rules
+
+Read when packaging or deploying a service to Docker or Kubernetes.
+
+1. Run and test it with `bal run` and `bal test` first.
+2. Generate the artifacts rather than writing them: `bal build --cloud=docker` writes
+   `target/docker/<package>/Dockerfile` and builds the image; `bal build --cloud=k8s` also writes
+   `target/kubernetes/<package>/<package>.yaml` (Deployment, Service, a ConfigMap from `Config.toml`, an autoscaler).
+   Without Docker, `buildImage = false` under `[settings]` in `Cloud.toml` writes the files without the image.
+3. Describe the deployment in `Cloud.toml` next to `Ballerina.toml`: the image (`[container.image]`), resources and
+   replicas (`[cloud.deployment]`, `[cloud.deployment.autoscaling]`), probes, config files and secrets. Reference: the
+   Kubernetes section of [troubleshooting/deployment.md](../troubleshooting/deployment.md).
+4. Supply configuration at run time, never in the image: `Config.toml` as a ConfigMap or Secret
+   (`[[cloud.config.files]]`), or environment variables (`BAL_CONFIG_VAR_<NAME>`, `BAL_CONFIG_FILES`, `BAL_CONFIG_DATA`).
+5. Add a health resource (e.g. `get health/ready`) and point `[cloud.deployment.probes.readiness]` at it.
+6. Push the image, `kubectl apply -f target/kubernetes/<package>`, then check that the pods are ready and the endpoint
+   answers.
+
+A native image: `bal build --graalvm` (needs GraalVM); see the GraalVM section of
+[troubleshooting/deployment.md](../troubleshooting/deployment.md).

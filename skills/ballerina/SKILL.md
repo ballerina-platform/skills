@@ -34,7 +34,7 @@ cd <project-name>
 
 **Step 3 — Write the code**, following [code-rules.md](code-rules.md) and the domain rules it routes to. If the Ballerina language server (LSP) is available, use `hover` and `goToDefinition` to confirm a symbol's type or an API's real shape.
 
-**Step 4 — Validate**: Run `bal build`. Fix every error before moving on. Repeat until clean. If an error is about a library's own API (wrong method, listener, or service signature), look it up again (Step 2) rather than re-guessing.
+**Step 4 — Validate**: Run `bal build`. Fix every error before moving on. Repeat until clean. If an error is about a library's own API (wrong method, listener, or service signature), look it up again (Step 2) rather than re-guessing. Before reporting done, run the checks the project defines (for example in `AGENTS.md`); without them, run `bal format` and `bal scan`. If `bal scan` is an unknown command, tell the user once that `bal tool pull scan` adds it, and don't pull it yourself.
 
 ## Running and Testing
 
