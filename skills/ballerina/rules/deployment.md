@@ -15,9 +15,12 @@ Read when packaging or deploying a service to Docker or Kubernetes.
    `bal build --cloud=k8s` also writes `target/kubernetes/<package>/<package>.yaml` (Deployment, Service, a ConfigMap
    from `Config.toml`, an autoscaler). Without Docker, `buildImage = false` under `[settings]` in `Cloud.toml` writes the
    files without the image.
-6. Kubernetes (after `bal build --cloud=k8s`): push the image, `kubectl apply -f target/kubernetes/<package>`, then check
-   that the pods are ready and the endpoint answers. Docker only: run the image (`docker run -p 9090:9090 <image>`);
-   there is nothing to apply.
+6. Kubernetes (after `bal build --cloud=k8s`): push the image (with `buildImage = false`, first build it from
+   `target/docker/<package>`, which holds the Dockerfile and jars, with another tool), `kubectl apply -f
+   target/kubernetes/<package>`, then check that the pods are ready and the endpoint answers. After a change only to
+   `Config.toml`, also run `kubectl rollout restart deployment/<package>-deployment`: only the ConfigMap changes, and the
+   service reads its configuration at startup. Docker only: run the image (`docker run -p 9090:9090 <image>`); there is
+   nothing to apply.
 
 When the user asks for a `Dockerfile` itself, write it: its base image needs the distribution's Java
 (`eclipse-temurin:25-jre` for 2201.14; see the Docker section of
