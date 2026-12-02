@@ -11,7 +11,7 @@ It drives [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and bill
 
 | Kind | What the agent does | How it is judged |
 |---|---|---|
-| **answer** (17 tasks) | Reads the skill and answers with the files it would write. It can't run commands. | A scorer in the task folder checks the code (for example: does the client set `httpVersion = http:HTTP_1_1`?). |
+| **answer** (26 tasks) | Reads the skill and answers with the files it would write. It can't run commands. | A scorer in the task folder checks the code (for example: does the client set `httpVersion = http:HTTP_1_1`?). |
 | **build** (4 tasks) | Writes, builds and runs a program in an empty folder, with a full shell. | A grader builds the program and runs it against a local test server, then checks what the server received and what the program printed. |
 
 The answer tasks are a **regression suite**: each one targets a mistake agents made with an earlier skill version
@@ -168,7 +168,7 @@ plugin path no longer points there, and the trace counts every tool call whose i
 ## Cost
 
 Rough Sonnet figures: an answer run costs about $0.06, a build run about $0.18. The `quick` suite for two arms with the
-default repetitions is 72 runs and about $5; `all` is 194 runs and about $15. `--dry-run` prints the estimate for
+default repetitions is 72 runs and about $5; `all` is 284 runs and about $20. `--dry-run` prints the estimate for
 your batch. Haiku costs about a tenth of that on answer runs and a quarter on build runs; Opus costs more.
 
 ## Checking the tasks themselves

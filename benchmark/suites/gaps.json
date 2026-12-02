@@ -17,6 +17,15 @@
     "keyword-keys",
     "dockerfile-java",
     "record-copy",
-    "ascii-case"
+    "ascii-case",
+    "configurable-record",
+    "isolated-service-state",
+    "format-check-ci",
+    "string-template",
+    "test-annotation",
+    "k8s-deploy",
+    "parallel-calls",
+    "status-record-body",
+    "http-stub-test"
   ]
 }

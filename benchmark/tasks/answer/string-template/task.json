@@ -1,0 +1,7 @@
+{
+  "id": "string-template",
+  "kind": "answer",
+  "title": "Build text with a string template, not ${} in a plain string",
+  "gap": "lang#44967",
+  "ballerina": "2201.14.0"
+}
