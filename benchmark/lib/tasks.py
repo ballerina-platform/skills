@@ -14,7 +14,7 @@
 # specific language governing permissions and limitations
 # under the License.
 """Tasks and suites: load them, score answers, grade build projects, calibrate."""
-import glob, importlib.util, json, os, shutil, signal, subprocess, sys, tempfile
+import glob, importlib.util, json, os, re, shutil, signal, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TASKS, SUITES = os.path.join(ROOT, "tasks"), os.path.join(ROOT, "suites")
@@ -89,6 +89,9 @@ def grade_build(task, project_root, env, out_path, transcript=None, timeout_s=90
         output = f"grader timed out after {timeout_s}s\n{proc.communicate()[0]}"
     finally:
         kill_group(proc.pid)
+        # The programs the grader started run in their own sessions; their command lines name the project's jar.
+        if shutil.which("pkill"):
+            subprocess.run(["pkill", "-KILL", "-f", re.escape(os.path.join(project_root, ""))], capture_output=True)
     with open(log_path, "w") as handle:
         handle.write(output if isinstance(output, str) else output.decode(errors="replace"))
     if not os.path.exists(out_path):

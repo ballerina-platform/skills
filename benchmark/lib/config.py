@@ -76,15 +76,22 @@ def resolve(config):
     """Pin arms to commits and tasks to the selected set; add the task-set version."""
     resolved = dict(config)
     resolved["arms"] = [arms_lib.resolve(config["repo"], a) for a in config["arms"]]
-    resolved["task_ids"] = [t["id"] for t in tasks_lib.select(config["suites"], config["tasks"])]
+    selected = tasks_lib.select(config["suites"], config["tasks"])
+    bare = [a["name"] for a in resolved["arms"] if a["source"] == "none"]
+    if bare and any(t["kind"] == "answer" for t in selected):
+        raise SystemExit(f"arm {bare[0]} runs without the skill, but answer task prompts ask for it: "
+                         "use it with build tasks only (--suite build)")
+    resolved["task_ids"] = [t["id"] for t in selected]
     resolved["task_set_version"] = tasks_lib.task_set_version()
     return resolved
 
 
 def for_resume(config, budget=None):
-    """A batch's recorded config, with git arms pinned to their commits and folder arms to their absolute paths."""
-    arms = [dict(a, ref=a["sha"] if a["source"] == "git" else a["path"]) for a in config["arms"]]
-    return dict(config, arms=arms, **({"budget_usd": budget} if budget else {}))
+    """A batch's recorded config, with git arms pinned to their commits, folder arms to their absolute paths and the
+    tasks to the ones it started with (a suite may have gained tasks since)."""
+    arms = [dict(a, ref={"git": a.get("sha"), "path": a.get("path")}.get(a["source"], a["ref"])) for a in config["arms"]]
+    tasks = {"suites": [], "tasks": list(config["task_ids"])} if config.get("task_ids") else {}
+    return dict(config, arms=arms, **tasks, **({"budget_usd": budget} if budget else {}))
 
 
 def config_hash(resolved):

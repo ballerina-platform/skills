@@ -14,7 +14,9 @@
 # KIND, either express or implied. See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""A stand-in for the claude CLI in tests. The prompt picks the behaviour: MODE:<pass|void|silent|background|ratelimit|overloaded|offline|subscription>."""
+"""A stand-in for the claude CLI in tests. The prompt picks the behaviour:
+MODE:<pass|void|silent|background|ratelimit|overloaded|offline|subscription|managed> (managed: the ballerina plugin loads
+without --plugin-dir, like an organisation-managed one)."""
 import json, os, subprocess, sys, time
 
 args = sys.argv[1:]
@@ -27,7 +29,8 @@ def emit(event):
     print(json.dumps(event), flush=True)
 
 
-emit({"type": "system", "subtype": "init", "model": "fake-model", "plugins": [{"name": "ballerina"}],
+emit({"type": "system", "subtype": "init", "model": "fake-model",
+      "plugins": [{"name": "ballerina"}] if plugin or mode == "managed" else [],
       "apiKeySource": "none" if mode == "subscription" else "ANTHROPIC_API_KEY"})
 if mode == "silent":
     time.sleep(30)
@@ -38,6 +41,7 @@ if mode != "void":
                                                     "content": f"Base directory for this skill: {plugin}/skills/ballerina"}]}})
 emit({"type": "assistant", "message": {"id": "m2", "content": [{"type": "text", "text": "key " + os.environ.get("ANTHROPIC_API_KEY", "")}]}})
 answer = "`main.bal`\n```ballerina\nfinal http:Client inventoryClient = check new (inventoryUrl, httpVersion = http:HTTP_1_1);\n```\n"
+answer += f"\nplugin-dir {'present' if plugin else 'absent'}\n"
 if mode == "background":
     service = subprocess.Popen(["sh", "-c", f"sleep 300; : {os.getcwd()}"], start_new_session=True,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

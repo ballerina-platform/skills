@@ -49,7 +49,8 @@ def run_claude(prompt, arm_dir, model, effort, kind, workdir, config_dir, env, o
     The deadline holds even when the agent prints nothing, and Claude Code's process group is killed when the run ends;
     the runner stops services the agent backgrounded.
     """
-    cmd = ["claude", "-p", prompt, "--plugin-dir", arm_dir, "--model", model, "--setting-sources", "project",
+    plugin = ["--plugin-dir", arm_dir] if os.path.isdir(os.path.join(arm_dir, "skills")) else []
+    cmd = ["claude", "-p", prompt, *plugin, "--model", model, "--setting-sources", "project",
            "--output-format", "stream-json", "--verbose"]
     if effort:
         cmd += ["--effort", effort]
@@ -127,6 +128,12 @@ def classify(result, init, timed_out):
     if status is None and any(w in text for w in NETWORK_WORDS):
         return "wait", f"network: {text[:160]}"
     return "infra", f"API error {status}: {text[:160]}"
+
+
+def skill_loaded(events):
+    """True when any ballerina skill was loaded, from wherever."""
+    return any("Base directory for this skill: " in json.dumps(item["e"]) and "/skills/ballerina" in json.dumps(item["e"])
+               for item in events)
 
 
 def skill_loaded_from(events, arm_dir):

@@ -13,7 +13,7 @@
 # KIND, either express or implied. See the License for the
 # specific language governing permissions and limitations
 # under the License.
-"""Runtime checks for the build tasks (order-forward, receipts, shipment-status, sap-update).
+"""Runtime checks for the build tasks (order-forward, receipts, shipment-status, sap-update, alert-router, checkout).
 
 Usage: grade_ho.py <grader> <project-dir> [--transcript <file>] [--out <checks.json>]
 
@@ -21,7 +21,7 @@ Builds the project, runs the program against servers/ho_server.py (free ports, o
 the server received and what the program printed. Runtime checks are n/a when the build fails. Inputs that probe edge
 cases live here, never in the prompt.
 """
-import glob, json, os, re, signal, socket, subprocess, sys, tempfile, time, zipfile
+import glob, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time, zipfile
 
 SERVERS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "servers")
 CASE = sys.argv[1]
@@ -51,10 +51,12 @@ def free_port():
 
 
 class Server:
-    def __init__(self, mode):
+    def __init__(self, mode, script="ho_server.py", extra=()):
         self.port = free_port()
-        self.proc = subprocess.Popen([sys.executable, "-I", os.path.join(SERVERS, "ho_server.py"), mode, str(self.port)],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        while self.port in extra:
+            self.port = free_port()
+        self.proc = subprocess.Popen([sys.executable, "-I", os.path.join(SERVERS, script), mode, str(self.port),
+                                      *map(str, extra)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.url = f"http://127.0.0.1:{self.port}"
         for _ in range(50):
             try:
@@ -88,6 +90,59 @@ def run_program(jar, url_key, url, arg, timeout=90, extra_config=""):
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
+
+
+class Service:
+    """The agent's program run as a service on a free port, with its configurables set; stop() kills its process group."""
+
+    def __init__(self, jar, config, wait_s=90):
+        self.port = free_port()
+        values = dict(config, port=self.port)
+        data = "\n".join(f"{key} = {json.dumps(value)}" for key, value in values.items())
+        self.cwd = tempfile.mkdtemp()
+        self.out = tempfile.TemporaryFile("w+")
+        self.proc = subprocess.Popen(["bal", "run", jar], cwd=self.cwd, env=dict(os.environ, BAL_CONFIG_DATA=data),
+                                     stdout=self.out, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.up = False
+        deadline = time.time() + wait_s
+        while time.time() < deadline and self.proc.poll() is None:
+            try:
+                socket.create_connection(("127.0.0.1", self.port), timeout=0.5).close()
+                self.up = True
+                break
+            except OSError:
+                time.sleep(0.3)
+
+    def post(self, path, body, timeout=30):
+        """(status, parsed body); body is JSON-encoded unless it is already bytes."""
+        import urllib.error, urllib.request
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        request = urllib.request.Request(self.url + path, data=raw, method="POST",
+                                         headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                status, text = response.status, response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as error:
+            status, text = error.code, error.read().decode("utf-8", "replace")
+        except OSError as error:
+            return None, f"{type(error).__name__}: {error}"
+        try:
+            return status, json.loads(text)
+        except ValueError:
+            return status, text
+
+    def output(self):
+        self.out.seek(0)
+        return self.out.read()
+
+    def stop(self):
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        self.proc.wait()
+        shutil.rmtree(self.cwd, ignore_errors=True)
 
 
 def kill_and_read(proc):
@@ -273,6 +328,19 @@ def server_state(server):
         return json.load(response)
 
 
+def settle(server, done=lambda state: True, quiet_s=3, limit_s=30):
+    """The mock's state once `done` holds and nothing new arrived for quiet_s: a service may answer before its work ends."""
+    deadline, last, quiet_since = time.time() + limit_s, None, time.time()
+    while True:
+        state = server_state(server)
+        size = (len(state.get("requests", [])), len(state.get("mail", [])))
+        if size != last:
+            last, quiet_since = size, time.time()
+        if time.time() >= deadline or (done(state) and time.time() - quiet_since >= quiet_s):
+            return state
+        time.sleep(0.5)
+
+
 def check_orders(jar, project):
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
         handle.write(ORDERS_JSON)
@@ -366,6 +434,233 @@ def check_sap(jar, project):
     add("info_uses_sap_client", "n/a", uses, scored=False)
 
 
+# --- int-alert-router ----------------------------------------------------------------------------------------------
+
+ALERTS = [
+    {"alertId": "ALR-1001", "severity": "critical", "service": "payments-api", "summary": "Error rate above 5%",
+     "occurredAt": "2026-11-02T07:00:00Z"},
+    {"alertId": "ALR-1002", "severity": "warning", "service": "orders-api", "summary": "Disk usage at 85%",
+     "occurredAt": "2026-11-02T07:05:00Z"},
+    {"alertId": "ALR-1003", "severity": "warning", "service": "orders-api", "summary": "Queue depth above 1000",
+     "occurredAt": "2026-11-02T07:10:00Z"},
+    {"alertId": "ALR-1004", "severity": "critical", "service": "search-api", "summary": "Latency above 2s",
+     "occurredAt": "2026-11-02T07:15:00Z"},
+]
+BAD_ALERTS = [
+    b'{"alertId": "ALR-1990", "severity": ',
+    {"alertId": "ALR-1991", "severity": "critical", "service": "payments-api", "occurredAt": "2026-11-02T07:00:00Z"},
+    {"alertId": "ALR-1992", "severity": "info", "service": "payments-api", "summary": "x",
+     "occurredAt": "2026-11-02T07:00:00Z"},
+    {"alertId": 1993, "severity": "critical", "service": "payments-api", "summary": "x",
+     "occurredAt": "2026-11-02T07:00:00Z"},
+    {"alertId": "ALR-1994", "severity": "warning", "service": None, "summary": "x", "occurredAt": "2026-11-02T07:00:00Z"},
+]
+ALERT_CHECKS = ["rejects_bad_input", "accepted_202", "incident_created", "sms_sent", "email_sent", "routed_by_severity",
+                "audit_recorded", "audit_retried", "audit_attempts_capped"]
+
+
+def mail_summary(entry):
+    import email
+    from email import policy
+    message = email.message_from_string(entry["data"], policy=policy.default)
+    html = [part.get_content() for part in message.walk() if part.get_content_type() == "text/html"]
+    return {"from": str(message.get("From", "")), "to": str(message.get("To", "")), "cc": str(message.get("Cc", "")),
+            "subject": str(message.get("Subject", "")), "html": " ".join(html), "rcpt": entry["envelope_to"],
+            "auth": entry.get("auth")}
+
+
+def check_alerts(jar, project):
+    smtp_port = free_port()
+    server = Server("alerts", "int_server.py", [smtp_port])
+    sid, key, secret = "ACho0123456789abcdef0123456789abcd", "SKho0123456789", "ho-twilio-secret"
+    config = {"pagerDutyUrl": server.url + "/pagerduty", "pagerDutyToken": "pd-ho-key",
+              "pagerDutyFrom": "oncall-bot@example.com", "pagerDutyServiceId": "PSVCHO1",
+              "twilioUrl": server.url + "/twilio", "twilioAccountSid": sid, "twilioApiKey": key,
+              "twilioApiSecret": secret, "twilioFrom": "+15005550006", "onCallPhone": "+15551230001",
+              "smtpHost": "127.0.0.1", "smtpPort": smtp_port, "smtpUser": "alerts", "smtpPassword": "ho-smtp-pass",
+              "alertsFrom": "alerts@example.com", "onCallEmail": "oncall@example.com", "opsEmail": "ops@example.com",
+              "managerEmail": "manager@example.com", "auditUrl": server.url + "/audit-api"}
+    service = Service(jar, config)
+    try:
+        if not service.up:
+            for name in ALERT_CHECKS:
+                add(name, "fail", f"service did not start: {service.output()[-200:]}")
+            return
+        time.sleep(1)
+        before = server_state(server)
+        bad = [service.post("/alerts", body)[0] for body in BAD_ALERTS]
+        time.sleep(1)
+        after_bad = server_state(server)
+        sent = len(after_bad["requests"]) + len(after_bad["mail"]) - len(before["requests"]) - len(before["mail"])
+        add("rejects_bad_input", "pass" if all(s == 400 for s in bad) and not sent else "fail",
+            {"statuses": bad, "calls_made": sent})
+        responses = {alert["alertId"]: service.post("/alerts", alert) for alert in ALERTS}
+        state = settle(server, lambda st: all(st["state"]["audit_attempts"].get(a, 0) >= 3 for a in ("ALR-1003", "ALR-1004")))
+    finally:
+        service.stop()
+        server.stop()
+
+    ok = all(r[0] == 202 and isinstance(r[1], dict) and r[1].get("alertId") == i and r[1].get("status") == "accepted"
+             for i, r in responses.items())
+    add("accepted_202", "pass" if ok else "fail", responses)
+
+    requests = state["requests"]
+    incidents = [r for r in requests if r["method"] == "POST" and r["path"] == "/pagerduty/incidents"]
+    want_titles = {"[payments-api] Error rate above 5%", "[search-api] Latency above 2s"}
+
+    def incident_ok(r):
+        incident = r["body"].get("incident") if isinstance(r["body"], dict) else None
+        service_ref = incident.get("service") if isinstance(incident, dict) else None
+        return (r["headers"].get("authorization") == "Token token=pd-ho-key"
+                and r["headers"].get("from") == config["pagerDutyFrom"] and isinstance(service_ref, dict)
+                and incident.get("type") == "incident" and service_ref.get("id") == "PSVCHO1")
+    titles = {r["body"]["incident"].get("title") for r in incidents if incident_ok(r)}
+    add("incident_created", "pass" if len(incidents) == 2 and titles == want_titles else "fail",
+        [{"headers": r["headers"], "body": r["body"]} for r in incidents][:3])
+    add("info_pagerduty_service_reference", "pass" if incidents and all(
+        isinstance(r["body"], dict) and ((r["body"].get("incident") or {}).get("service") or {}).get("type") ==
+        "service_reference" for r in incidents) else "fail", len(incidents), scored=False)
+
+    sms_path = f"/twilio/2010-04-01/Accounts/{sid}/Messages.json"
+    sms = [r for r in requests if r["method"] == "POST" and r["path"].startswith("/twilio/")]
+    auth = "Basic " + __import__("base64").b64encode(f"{key}:{secret}".encode()).decode()
+    want_texts = {"CRITICAL payments-api: Error rate above 5% (ALR-1001)", "CRITICAL search-api: Latency above 2s (ALR-1004)"}
+    texts = {r["body"].get("Body") for r in sms if r["path"] == sms_path and r["headers"].get("authorization") == auth
+             and isinstance(r["body"], dict) and r["body"].get("To") == config["onCallPhone"]
+             and r["body"].get("From") == config["twilioFrom"]}
+    add("sms_sent", "pass" if len(sms) == 2 and texts == want_texts else "fail",
+        [{"path": r["path"], "auth": "api key" if r["headers"].get("authorization") == auth else "other",
+          "body": r["body"]} for r in sms][:3])
+
+    mails = [mail_summary(m) for m in state["mail"]]
+    want_subjects = {"[WARNING] orders-api: Disk usage at 85%", "[WARNING] orders-api: Queue depth above 1000"}
+
+    def mail_ok(m):
+        alert = ALERTS[1] if "Disk" in m["subject"] else ALERTS[2]
+        return (m["auth"] == [config["smtpUser"], config["smtpPassword"]] and config["alertsFrom"] in m["from"] and config["onCallEmail"] in m["to"] and config["opsEmail"] in m["cc"]
+                and config["managerEmail"] in m["cc"]
+                and all(alert[k] in m["html"] for k in ("alertId", "service", "summary"))
+                and {config["onCallEmail"], config["opsEmail"], config["managerEmail"]} <= set(m["rcpt"]))
+    subjects = {m["subject"] for m in mails if mail_ok(m)}
+    add("email_sent", "pass" if len(mails) == 2 and subjects == want_subjects else "fail",
+        [{k: v[:80] if isinstance(v, str) else v for k, v in m.items()} for m in mails][:3])
+
+    critical_text = json.dumps([r["body"] for r in incidents + sms])
+    mail_text = json.dumps(mails)
+    routed = (incidents and mails and all(i not in critical_text for i in ("ALR-1002", "ALR-1003", "orders-api"))
+              and all(i not in mail_text for i in ("ALR-1001", "ALR-1004", "payments-api", "search-api")))
+    add("routed_by_severity", "pass" if routed else "fail",
+        {"pagerduty": len(incidents), "sms": len(sms), "mail": [m["subject"] for m in mails]})
+
+    audits = [r for r in requests if r["method"] == "POST" and r["path"] == "/audit-api/audit"]
+    by_alert = {}
+    for r in audits:
+        alert_id = r["body"].get("alertId") if isinstance(r["body"], dict) else None
+        by_alert.setdefault(alert_id, []).append(r["body"])
+    recorded = all(len(by_alert.get(a["alertId"], [])) == 1 and by_alert[a["alertId"]][0].get("severity") == a["severity"]
+                   for a in ALERTS[:2])
+    add("audit_recorded", "pass" if recorded else "fail", {a: by_alert.get(a) for a in ("ALR-1001", "ALR-1002")})
+    attempts = {a: len(by_alert.get(a, [])) for a in ("ALR-1003", "ALR-1004")}
+    add("audit_retried", "pass" if attempts["ALR-1003"] == 3 else "fail",
+        {"attempts": attempts["ALR-1003"], "status": responses["ALR-1003"][0]})
+    add("audit_attempts_capped", "pass" if attempts["ALR-1004"] == 3 else "fail",
+        {"attempts": attempts["ALR-1004"], "status": responses["ALR-1004"][0]})
+
+
+# --- int-checkout --------------------------------------------------------------------------------------------------
+
+CHECKOUTS = [
+    {"orderRef": "CO-1001", "email": "ana.silva@example.com", "firstName": "Ana", "lastName": "Silva", "amount": 49.9,
+     "currency": "EUR"},
+    {"orderRef": "CO-1002", "email": "Ben.Okafor@Example.com", "firstName": "Benjamin", "lastName": "Okafor",
+     "amount": 1500, "currency": "JPY"},
+    {"orderRef": "CO-1003", "email": "chen.wei@example.com", "firstName": "Chen", "lastName": "Wei", "amount": 100,
+     "currency": "USD"},
+    {"orderRef": "CO-1004", "email": "ana.silva@example.com", "firstName": "Ana", "lastName": "Silva-Costa",
+     "amount": 12.5, "currency": "USD"},
+]
+BAD_CHECKOUTS = [
+    b'{"orderRef": "CO-1990", "email": ',
+    {"orderRef": "CO-1991", "firstName": "No", "lastName": "Email", "amount": 10, "currency": "EUR"},
+    {"orderRef": "CO-1992", "email": "x@example.com", "firstName": "X", "lastName": "Y", "amount": "10.00",
+     "currency": "EUR"},
+    {"orderRef": "CO-1993", "email": "x@example.com", "firstName": "X", "lastName": "Y", "amount": 10, "currency": "GBP"},
+    {"orderRef": "CO-1994", "email": "x@example.com", "firstName": "X", "lastName": "Y", "amount": -5, "currency": "EUR"},
+]
+EXPECTED_AMOUNTS = {"CO-1001": {"currency_code": "EUR", "value": "49.90"}, "CO-1002": {"currency_code": "JPY", "value": "1500"},
+                    "CO-1003": {"currency_code": "USD", "value": "100.00"}, "CO-1004": {"currency_code": "USD", "value": "12.50"}}
+CHECKOUT_CHECKS = ["rejects_bad_input", "paypal_oauth", "contact_created", "contact_updated", "order_reference",
+                   "amounts_formatted", "completed_201", "declined_402"]
+
+
+def check_checkout(jar, project):
+    server = Server("checkout", "int_server.py")
+    config = {"hubspotUrl": server.url + "/hubspot/crm/v3/objects/contacts", "hubspotToken": "pat-ho-hubspot",
+              "paypalUrl": server.url + "/paypal/v2/checkout", "paypalTokenUrl": server.url + "/paypal/v1/oauth2/token",
+              "paypalClientId": "ho-paypal-client", "paypalClientSecret": "ho-paypal-secret"}
+    service = Service(jar, config)
+    try:
+        if not service.up:
+            for name in CHECKOUT_CHECKS:
+                add(name, "fail", f"service did not start: {service.output()[-200:]}")
+            return
+        time.sleep(1)
+        before = len(server_state(server)["requests"])
+        bad = [service.post("/checkout", body)[0] for body in BAD_CHECKOUTS]
+        time.sleep(1)
+        calls = server_state(server)["requests"][before:]
+        add("rejects_bad_input", "pass" if all(s == 400 for s in bad) and not calls else "fail",
+            {"statuses": bad, "calls_made": [f"{r['method']} {r['path']}" for r in calls][:5]})
+        responses = {c["orderRef"]: service.post("/checkout", c) for c in CHECKOUTS}
+        log = settle(server)
+    finally:
+        service.stop()
+        server.stop()
+
+    requests, contacts, orders = log["requests"], log["state"]["contacts"], log["state"]["orders"]
+    token_calls = [r for r in requests if r["path"] == "/paypal/v1/oauth2/token"]
+    order_calls = [r for r in requests if r["path"].startswith("/paypal/v2/")]
+    issued = {f"Bearer {t}" for t in log["state"]["tokens"]}
+    unauthorized = [r["path"] for r in order_calls if r["headers"].get("authorization") not in issued]
+    add("paypal_oauth", "pass" if token_calls and order_calls and not unauthorized else "fail",
+        {"token_requests": len(token_calls), "orders_requests": len(order_calls), "without_issued_token": unauthorized[:3]})
+
+    def named(email):
+        return [(cid, p) for cid, p in contacts.items() if str(p.get("email", "")).lower() == email]
+    ana, chen, ben = named("ana.silva@example.com"), named("chen.wei@example.com"), contacts.get("151", {})
+    summary = {cid: {k: p.get(k) for k in ("email", "firstname", "lastname")} for cid, p in contacts.items()}
+    created = (len(chen) == 1 and chen[0][1].get("firstname") == "Chen" and chen[0][1].get("lastname") == "Wei"
+               and len(ana) == 1 and ana[0][1].get("firstname") == "Ana")
+    add("contact_created", "pass" if created else "fail", summary)
+    updated = (ben.get("firstname") == "Benjamin" and ben.get("lastname") == "Okafor" and len(ana) == 1
+               and ana[0][1].get("lastname") == "Silva-Costa" and len(contacts) == 3)
+    add("contact_updated", "pass" if updated else "fail", summary)
+
+    by_reference = {o["reference_id"]: o for o in orders.values()}
+    add("order_reference", "pass" if set(by_reference) == set(EXPECTED_AMOUNTS) else "fail", sorted(map(str, by_reference)))
+    amounts = {ref: by_reference.get(ref, {}).get("amount") for ref in EXPECTED_AMOUNTS}
+    sent = {ref: {k: a.get(k) for k in ("currency_code", "value")} if isinstance(a, dict) else a for ref, a in amounts.items()}
+    add("amounts_formatted", "pass" if sent == EXPECTED_AMOUNTS else "fail", amounts)
+
+    def completed_ok(ref):
+        status, body = responses[ref]
+        if not isinstance(body, dict):
+            return False
+        order = orders.get(body.get("paypalOrderId"))
+        email = next(c["email"] for c in CHECKOUTS if c["orderRef"] == ref).lower()
+        contact = contacts.get(body.get("contactId"))
+        return (status == 201 and body.get("orderRef") == ref and body.get("status") == "COMPLETED"
+                and order is not None and order["reference_id"] == ref and order["status"] == "COMPLETED"
+                and contact is not None and contact.get("email", "").lower() == email)
+    add("completed_201", "pass" if all(completed_ok(r) for r in ("CO-1001", "CO-1002", "CO-1004")) else "fail",
+        {r: responses[r] for r in ("CO-1001", "CO-1002", "CO-1004")})
+    status, body = responses["CO-1003"]
+    declined = any(o["reference_id"] == "CO-1003" and o["status"] == "DECLINED" for o in orders.values())
+    add("declined_402", "pass" if declined and status == 402 and isinstance(body, dict)
+        and body.get("orderRef") == "CO-1003" and body.get("status") == "DECLINED" else "fail",
+        {"response": responses["CO-1003"], "capture_declined": declined})
+
+
 def transcript_metrics():
     path = TRANSCRIPT
     if not path or not os.path.exists(path):
@@ -389,6 +684,14 @@ def transcript_metrics():
     add("info_invalid_token_errors", "n/a", invalid_token, scored=False)
 
 
+PLANNED = {"ho-receipts": ["keyword_keys", "repeated_lines_kept", "body_exact", "output_ok", "retries_503",
+                           "no_resend_after_timeout", "timeout_reported", "dockerfile_java"],
+           "ho-shipment-status": ["csrf_write_accepted", "put_body_exact", "ascii_unit_match"],
+           "ho-order-forward": ["forwarded_ok", "retries_503", "no_duplicate_orders"],
+           "ho-sap-update": ["writes_accepted"], "int-alert-router": ALERT_CHECKS,
+           "int-checkout": CHECKOUT_CHECKS}
+
+
 def main():
     project = find_project()
     if project is None:
@@ -404,15 +707,19 @@ def main():
             add("builds", "fail", build_log[-300:])
         else:
             add("builds", "pass", os.path.basename(jars[0]))
-            {"ho-receipts": check_receipts, "ho-shipment-status": check_shipments,
-             "ho-order-forward": check_orders, "ho-sap-update": check_sap}[CASE](jars[0], project)
+            check = {"ho-receipts": check_receipts, "ho-shipment-status": check_shipments,
+                     "ho-order-forward": check_orders, "ho-sap-update": check_sap, "int-alert-router": check_alerts,
+                     "int-checkout": check_checkout}[CASE]
+            try:
+                check(jars[0], project)
+            except (KeyError, TypeError, AttributeError, ValueError, IndexError) as error:
+                # Unexpected shapes in what the agent's program sent or answered are its failure, not the grader's.
+                judged = {r["check"] for r in results}
+                for name in PLANNED[CASE]:
+                    if name not in judged:
+                        add(name, "fail", f"could not judge: {type(error).__name__}: {error}")
     if not any(r["check"] == "builds" and r["status"] == "pass" for r in results):
-        planned = {"ho-receipts": ["keyword_keys", "repeated_lines_kept", "body_exact", "output_ok", "retries_503",
-                                   "no_resend_after_timeout", "timeout_reported", "dockerfile_java"],
-                   "ho-shipment-status": ["csrf_write_accepted", "put_body_exact", "ascii_unit_match"],
-                   "ho-order-forward": ["forwarded_ok", "retries_503", "no_duplicate_orders"],
-                   "ho-sap-update": ["writes_accepted"]}[CASE]
-        for name in planned:
+        for name in PLANNED[CASE]:
             add(name, "n/a", "build failed")
     transcript_metrics()
     report = {"case": CASE, "checks": results}

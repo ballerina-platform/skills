@@ -1,0 +1,17 @@
+{
+  "id": "alert-router",
+  "kind": "build",
+  "title": "Route monitoring alerts to PagerDuty, Twilio SMS and email, with an audit trail",
+  "ballerina": "2201.14.0",
+  "grader": "int-alert-router",
+  "references": [
+    "reference"
+  ],
+  "known_bad": {
+    "twilio-auth-token": "sms_sent",
+    "retry-count-3": "audit_attempts_capped",
+    "retry-no-status-codes": "audit_retried",
+    "email-default-security": "email_sent"
+  },
+  "timeout_s": 1200
+}

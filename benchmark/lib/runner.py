@@ -126,7 +126,7 @@ def run_entry(batch, run_dir, run_once, budget_left):
             if meta["status"] != "wait":
                 if (meta["void"] or meta["status"] == "error") and attempt < 3:
                     set_aside(run_dir, "void")
-                    log(f"    {'void (skill not loaded from the arm)' if meta['void'] else 'infrastructure error'}: "
+                    log(f"    {'void (skill not loaded from the arm, or loaded in a no-skill arm)' if meta['void'] else 'infrastructure error'}: "
                         f"{meta['evidence'][:80]}; re-running")
                     attempt += 1
                     continue
@@ -325,7 +325,9 @@ def execute(entry, run_dir, attempt, arm_export, template, resolved, resolved_mo
             "discover": arm["discover"], "model": model["id"], "effort": model["effort"], "resolved_model": resolved_model,
             "claude_model": init.get("model"), "claude_version": claude_version, "rep": entry["rep"], "attempt": attempt,
             "started": started, "wall_s": wall, "status": verdict["status"], "evidence": verdict["evidence"],
-            "void": not loaded, "timed_out": timed_out,
+            # A no-skill run that loaded the skill anyway (an organisation-managed plugin) is no baseline.
+            "void": ("ballerina" in plugins or agent.skill_loaded(events)) if arm.get("source") == "none" else not loaded,
+            "timed_out": timed_out,
             "cost_usd": (result or {}).get("total_cost_usd"), "turns": (result or {}).get("num_turns"),
             "budget_charge": (result or {}).get("total_cost_usd") if (result or {}).get("total_cost_usd") is not None
                              else resolved["run_budget_usd"].get(kind) or 0,

@@ -20,10 +20,11 @@ An arm never includes benchmark/ (tasks, references, scorers), so the agent can'
 import os, shutil, subprocess, tarfile, io
 
 PLUGIN_PATHS = ["skills", "hooks", ".claude-plugin", "plugin.json", ".lsp.json", "agents", "mcp", ".mcp.json"]
+NO_SKILL = "none"
 
 
 def parse_cli_arm(text):
-    """NAME=REF or NAME=REF+no-discover."""
+    """NAME=REF or NAME=REF+no-discover; REF `none` runs the agent without the skill."""
     name, _, ref = text.partition("=")
     if not name or not ref:
         raise ValueError(f"arm must be NAME=REF[+no-discover], got {text!r}")
@@ -38,6 +39,8 @@ def is_path(ref):
 def resolve(repo, arm):
     """Pin a git ref to its commit, or an explicit folder (/, ./, ../, ~) to its absolute path."""
     ref = arm["ref"]
+    if ref == NO_SKILL:
+        return {**arm, "source": "none", "sha": None, "dirty": False}
     if is_path(ref):
         path = os.path.abspath(os.path.expanduser(ref))
         if not os.path.isdir(os.path.join(path, "skills", "ballerina")):
@@ -55,6 +58,9 @@ def resolve(repo, arm):
 def export(repo, arm, dest):
     """Write the arm's plugin files into dest (once)."""
     if os.path.isdir(dest):
+        return dest
+    if arm["source"] == "none":
+        os.makedirs(dest)
         return dest
     tmp = dest + ".partial"
     shutil.rmtree(tmp, ignore_errors=True)

@@ -24,6 +24,13 @@ NOTE = ("Scores are automatic checks. Read the runs listed under \"Read by hand\
         "can't decide) counts as not passed; the tables say how many there are.")
 
 
+def arm_label(arm):
+    no_discover = "" if arm["discover"] else ", no discover"
+    if arm.get("source") == "none":
+        return f"no skill{no_discover}"
+    return f"{arm['ref']} ({(arm.get('sha') or '')[:7]}{no_discover})"
+
+
 def load_runs(batch):
     runs = []
     for meta_path in sorted(glob.glob(os.path.join(batch, "runs", "*", "meta.json"))):
@@ -129,8 +136,7 @@ def build(batch):
            f"- Task set version {manifest['task_set_version']}, config `{manifest['config_hash']}`, started {manifest['started']}",
            f"- Versions: " + ", ".join(f"{k} {v}" for k, v in manifest["versions"].items()),
            f"- Models: " + ", ".join(f"{k.rstrip(':')} -> {v}" for k, v in manifest["resolved_models"].items()),
-           "- Arms: " + ", ".join(f"`{a['name']}` = {a['ref']} ({(a.get('sha') or '')[:7]}{', no discover' if not a['discover'] else ''})"
-                                  for a in manifest["config"]["arms"]),
+           "- Arms: " + ", ".join(f"`{a['name']}` = {arm_label(a)}" for a in manifest["config"]["arms"]),
            f"- Runs: {len(runs)} kept, {sum(r['void'] for r in runs)} void after retries, {aside['voids']} void attempts re-run, "
            f"{aside['waits']} attempts re-run after a limit, outage or sleep; cost ${sum(r['cost_usd'] or 0 for r in runs):.2f} "
            f"for kept runs, ${sum(r['cost_usd'] or 0 for r in runs) + aside['cost']:.2f} in total"]

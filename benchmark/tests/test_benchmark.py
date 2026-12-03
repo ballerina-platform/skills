@@ -108,13 +108,13 @@ class FakeAgent(unittest.TestCase):
         import shutil
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def execute(self, mode, timeout=60):
+    def execute(self, mode, timeout=60, arm_dir=None, source="git"):
         task = dict(tasks.all_tasks()["http-version-plain-http"], prompt=f"MODE:{mode}")
         entry = {"task": task, "model": {"id": "fake", "effort": None},
-                 "arm": {"name": "a", "sha": "1", "discover": True}, "rep": 1}
+                 "arm": {"name": "a", "sha": "1", "discover": True, "source": source}, "rep": 1}
         resolved = {"timeouts_s": {"answer": timeout, "build": timeout}, "run_budget_usd": {"answer": 1}}
         run_dir = os.path.join(self.tmp, "runs", mode)
-        return run_dir, runner.execute(entry, run_dir, 1, os.path.join(self.tmp, "arm"), self.template, resolved,
+        return run_dir, runner.execute(entry, run_dir, 1, arm_dir or os.path.join(self.tmp, "arm"), self.template, resolved,
                                        "fake-model", scrub.secrets(), "fake 1.0")
 
     def test_pass_run_is_scored_traced_and_scrubbed(self):
@@ -138,6 +138,14 @@ class FakeAgent(unittest.TestCase):
 
     def test_void_when_the_skill_never_loads(self):
         _, meta = self.execute("void")
+        self.assertTrue(meta["void"])
+
+    def test_a_no_skill_arm_runs_without_a_plugin_and_is_never_void(self):
+        empty = os.path.join(self.tmp, "empty"); os.makedirs(empty)
+        run_dir, meta = self.execute("void", arm_dir=empty, source="none")
+        self.assertFalse(meta["void"])
+        self.assertIn("plugin-dir absent", read(os.path.join(run_dir, "answer.md")))
+        _, meta = self.execute("managed", arm_dir=empty, source="none")
         self.assertTrue(meta["void"])
 
     def test_silent_agent_times_out(self):
@@ -286,6 +294,19 @@ class Config(unittest.TestCase):
         self.assertEqual([a["ref"] for a in cfg["arms"]], ["abc", "/abs/p"])
         self.assertEqual((cfg["budget_usd"], config.for_resume(recorded)["budget_usd"]), (9, 5))
 
+    def test_a_no_skill_arm_is_build_only_and_resumes_as_none(self):
+        cfg = config.load(None, self.cli(arm=["bare=none", "new=HEAD"], suite=["build"]))
+        resolved = config.resolve(cfg)
+        bare = resolved["arms"][0]
+        self.assertEqual((bare["source"], bare["sha"]), ("none", None))
+        resumed = config.for_resume(dict(resolved, suites=["build"]))
+        self.assertEqual(resumed["arms"][0]["ref"], "none")
+        self.assertEqual((resumed["suites"], resumed["tasks"]), ([], resolved["task_ids"]))
+        self.assertEqual(report.arm_label(bare), "no skill")
+        self.assertEqual(report.arm_label({"ref": "main", "sha": "abcdef123", "discover": False}), "main (abcdef1, no discover)")
+        with self.assertRaises(SystemExit):
+            config.resolve(config.load(None, self.cli(arm=["bare=none"], suite=["quick"])))
+
     def test_hash_ignores_reps_and_budget_but_not_arms(self):
         base = {"task_ids": ["x"], "models": [{"id": "sonnet", "effort": None}], "discover_version": "0.1.0",
                 "task_set_version": "1", "timeouts_s": {}, "arms": [{"name": "a", "sha": "1", "discover": True}],
@@ -330,6 +351,97 @@ class Arms(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(out, "skills", "ballerina", "SKILL.md")))
             self.assertFalse(os.path.exists(os.path.join(out, "benchmark")))
             self.assertFalse(os.path.exists(os.path.join(out, "README.md")))
+
+
+class IntegrationMocks(unittest.TestCase):
+    """lib/servers/int_server.py, driven with plain HTTP and smtplib: no bal needed."""
+
+    def start(self, mode, extra=()):
+        import socket, time
+        ports = []
+        for _ in range(1 + len(extra)):
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                ports.append(sock.getsockname()[1])
+        proc = subprocess.Popen([sys.executable, "-I", os.path.join(ROOT, "lib", "servers", "int_server.py"), mode,
+                                 *map(str, ports)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.terminate)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", ports[0]), timeout=0.2).close()
+                break
+            except OSError:
+                time.sleep(0.05)
+        return f"http://127.0.0.1:{ports[0]}", ports[1:]
+
+    def call(self, method, url, body=None, headers=None, form=False):
+        import urllib.error, urllib.parse, urllib.request
+        data = None if body is None else (urllib.parse.urlencode(body) if form else json.dumps(body)).encode()
+        headers = dict(headers or {}, **{"Content-Type": "application/x-www-form-urlencoded" if form else "application/json"})
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=data, method=method, headers=headers)) as r:
+                return r.status, json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.loads(error.read() or b"null")
+
+    def test_checkout_mocks_follow_hubspot_and_paypal(self):
+        import base64
+        url, _ = self.start("checkout")
+        hubspot, auth = url + "/hubspot/crm/v3/objects/contacts", {"Authorization": "Bearer pat-ho-hubspot"}
+        self.assertEqual(self.call("POST", hubspot, {"properties": {"email": "a@x.io"}})[0], 401)
+        self.assertEqual(self.call("POST", hubspot, {"properties": {"email": "a@x.io", "firstName": "A"}}, auth)[0], 400)
+        status, made = self.call("POST", hubspot, {"properties": {"email": "a@x.io", "firstname": "A"}}, auth)
+        self.assertEqual(status, 201)
+        self.assertEqual(self.call("POST", hubspot, {"properties": {"email": "A@X.io"}}, auth)[0], 409)
+        found = self.call("POST", hubspot + "/search", {"filterGroups": [{"filters": [
+            {"propertyName": "email", "operator": "EQ", "value": "A@x.IO"}]}]}, auth)[1]
+        self.assertEqual([c["id"] for c in found["results"]], [made["id"]])
+        self.assertEqual(self.call("GET", hubspot + "/a%40x.io?idProperty=email", None, auth)[1]["id"], made["id"])
+        upserted = self.call("POST", hubspot + "/batch/upsert", {"inputs": [
+            {"id": "a@x.io", "idProperty": "email", "properties": {"lastname": "B"}}]}, auth)[1]
+        self.assertEqual(upserted["results"][0]["id"], made["id"])
+
+        basic = "Basic " + base64.b64encode(b"ho-paypal-client:ho-paypal-secret").decode()
+        token_url = url + "/paypal/v1/oauth2/token"
+        self.assertEqual(self.call("POST", token_url, {"grant_type": "client_credentials"}, form=True)[0], 401)
+        token = self.call("POST", token_url, {"grant_type": "client_credentials"}, {"Authorization": basic}, form=True)[1]
+        bearer, orders = {"Authorization": "Bearer " + token["access_token"]}, url + "/paypal/v2/checkout/orders"
+
+        def order(ref, value, currency):
+            return self.call("POST", orders, {"intent": "CAPTURE", "purchase_units": [
+                {"reference_id": ref, "amount": {"currency_code": currency, "value": value}}]}, bearer)
+        self.assertEqual(order("CO-1", "49.90", "EUR")[0], 201)
+        self.assertEqual(order("CO-1", "49.999", "EUR")[0], 422)
+        self.assertEqual(order("CO-1", "1500.00", "JPY")[0], 422)
+        self.assertEqual(order("CO-1", 49.9, "EUR")[0], 400)
+        self.assertEqual(self.call("POST", orders, ["not", "an", "order"], bearer)[0], 400)
+        paid = order("CO-1", "10.00", "USD")[1]["id"]
+        self.assertEqual(self.call("POST", f"{orders}/{paid}/capture", {}, bearer)[1]["status"], "COMPLETED")
+        self.assertEqual(self.call("POST", f"{orders}/{paid}/capture", {}, bearer)[0], 422)
+        declined = order("CO-1003", "100.00", "USD")[1]["id"]
+        status, body = self.call("POST", f"{orders}/{declined}/capture", {}, bearer)
+        self.assertEqual((status, body["details"][0]["issue"]), (422, "INSTRUMENT_DECLINED"))
+
+    def test_alert_mocks_follow_twilio_the_audit_rules_and_smtp(self):
+        import base64, smtplib
+        url, (smtp_port,) = self.start("alerts", extra=[0])
+        sms = url + "/twilio/2010-04-01/Accounts/ACho0123456789abcdef0123456789abcd/Messages.json"
+        text = {"To": "+1", "From": "+2", "Body": "hi"}
+        token = "Basic " + base64.b64encode(b"ACho0123456789abcdef0123456789abcd:secret").decode()
+        key = "Basic " + base64.b64encode(b"SKho0123456789:ho-twilio-secret").decode()
+        self.assertEqual(self.call("POST", sms, text, {"Authorization": token}, form=True)[0], 401)
+        self.assertEqual(self.call("POST", sms, text, {"Authorization": key}, form=True)[0], 201)
+        audit = url + "/audit-api/audit"
+        flaky = [self.call("POST", audit, {"alertId": "ALR-1003", "severity": "warning"})[0] for _ in range(3)]
+        self.assertEqual(flaky, [503, 503, 200])
+        with smtplib.SMTP("127.0.0.1", smtp_port, timeout=10) as client:
+            client.login("alerts", "pw")
+            client.sendmail("a@x.io", ["b@x.io", "c@x.io"], "Subject: s\r\n\r\n.leading dot\r\n")
+        mail = self.call("GET", url + "/_log")[1]["mail"]
+        self.assertEqual((mail[0]["auth"], mail[0]["envelope_to"]), (["alerts", "pw"], ["b@x.io", "c@x.io"]))
+        self.assertIn("\n.leading dot", mail[0]["data"])
 
 
 class Runner(unittest.TestCase):

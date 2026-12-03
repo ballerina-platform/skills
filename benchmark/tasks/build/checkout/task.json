@@ -1,0 +1,16 @@
+{
+  "id": "checkout",
+  "kind": "build",
+  "title": "Keep the customer in HubSpot and take the payment through PayPal",
+  "ballerina": "2201.14.0",
+  "grader": "int-checkout",
+  "references": [
+    "reference"
+  ],
+  "known_bad": {
+    "camelcase-properties": "contact_created",
+    "amount-tostring": "amounts_formatted",
+    "always-create": "contact_updated"
+  },
+  "timeout_s": 1200
+}

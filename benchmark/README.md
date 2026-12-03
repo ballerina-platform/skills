@@ -12,14 +12,18 @@ It drives [Claude Code](https://docs.anthropic.com/en/docs/claude-code) and bill
 | Kind | What the agent does | How it is judged |
 |---|---|---|
 | **answer** (26 tasks) | Reads the skill and answers with the files it would write. It can't run commands. | A scorer in the task folder checks the code (for example: does the client set `httpVersion = http:HTTP_1_1`?). |
-| **build** (4 tasks) | Writes, builds and runs a program in an empty folder, with a full shell. | A grader builds the program and runs it against a local test server, then checks what the server received and what the program printed. |
+| **build** (6 tasks) | Writes, builds and runs a program or service in an empty folder, with a full shell. | A grader builds it and runs it against local test servers, then checks what the servers received and what the program printed or answered. |
 
 The answer tasks are a **regression suite**: each one targets a mistake agents made with an earlier skill version
 (for example, binding PostgreSQL `json` values that break on quotes). Their pass rates show whether those mistakes
-come back, not how good the skill is overall. The build tasks are end-to-end integration programs.
+come back, not how good the skill is overall. The build tasks are end-to-end integration programs. Two of them are
+integration services that use several connectors against local mocks: `alert-router` (PagerDuty, Twilio, SMTP email
+and an audit API with retries) and `checkout` (HubSpot contacts and PayPal orders with OAuth2, with data mapped between
+them). The mocks keep the real APIs' paths, auth, request and response shapes and validation errors, and simplify their
+business rules (PayPal captures an order without buyer approval).
 
 `python3 benchmark/bench.py list` prints every task and suite. Suites: `quick` (8 tasks), `gaps` (all answer tasks),
-`build`, `all`.
+`build`, `integration` (the two integration services), `all`.
 
 ## Requirements
 
@@ -48,6 +52,10 @@ The report is written to `benchmark/results/<batch-id>/report.md`. Run `bench.py
   so `bal discover` answers "unknown command" (the skill's fallback path). Each arm is exported as **plugin files
   only** (`skills`, `hooks`, the manifests, and `agents`/`mcp` for old versions) and copied into the run's temp folder,
   so nothing in the plugin path points at this folder's tasks, references or scorers.
+- **No skill:** `--arm bare=none` runs Claude Code without the skill (no plugin at all): the baseline that shows
+  whether the skill helps. Use it with build tasks only, since the answer task prompts ask for the skill. The run's
+  Ballerina home still has `bal discover` unless you add `+no-discover`. A no-skill run that loads a Ballerina skill
+  anyway (an organisation-managed plugin) counts as void.
 - **Model:** `--model sonnet`, `--model opus:high` (`MODEL:EFFORT`), or any id Claude Code accepts. Repeat the flag
   to compare models; arms are compared within each model.
 - **Batch file:** everything can go in a JSON file (see [`examples/batch.json`](examples/batch.json)); flags override
@@ -168,7 +176,7 @@ plugin path no longer points there, and the trace counts every tool call whose i
 ## Cost
 
 Rough Sonnet figures: an answer run costs about $0.06, a build run about $0.18. The `quick` suite for two arms with the
-default repetitions is 72 runs and about $5; `all` is 284 runs and about $20. `--dry-run` prints the estimate for
+default repetitions is 72 runs and about $5; `all` is 296 runs and about $25. `--dry-run` prints the estimate for
 your batch. Haiku costs about a tenth of that on answer runs and a quarter on build runs; Opus costs more.
 
 ## Checking the tasks themselves
@@ -189,7 +197,8 @@ it was written to fail. CI runs the unit tests and the answer calibration; build
   `lib/scoring.py`), and at least one answer in `fixtures/pass/` and one in `fixtures/fail/`.
 - **Build task:** `tasks/build/<id>/` with `task.json` (adds `grader`, `references`, `known_bad` mapping each
   known-bad folder to the check it must fail), `prompt.md`, the reference projects and `known-bad/` projects. Graders
-  live in `lib/grade_ho.py`; test servers in `lib/servers/`.
+  live in `lib/grade_ho.py`; test servers in `lib/servers/` (`int_server.py` mocks the third-party APIs of the
+  integration services).
 - Add the task to a suite in `suites/`, run `bench.py calibrate`, and bump `tasks/VERSION` when a change would make
   old results incomparable (a restart refuses a batch started with another task-set version).
 

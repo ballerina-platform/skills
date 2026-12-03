@@ -38,7 +38,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="run a batch")
     run.add_argument("--config", help="batch JSON file (flags below override it)")
-    run.add_argument("--arm", action="append", help="NAME=REF or NAME=REF+no-discover; REF is a git ref or a folder")
+    run.add_argument("--arm", action="append", help="NAME=REF or NAME=REF+no-discover; REF is a git ref, a folder, or none (no skill)")
     run.add_argument("--model", action="append", help="model id, optionally MODEL:EFFORT; repeat for several")
     run.add_argument("--suite", action="append", help="suite name from benchmark/suites/")
     run.add_argument("--task", action="append", help="task id; repeat for several")

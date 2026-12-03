@@ -4,6 +4,8 @@
     "order-forward",
     "receipts",
     "shipment-status",
-    "sap-update"
+    "sap-update",
+    "alert-router",
+    "checkout"
   ]
 }
