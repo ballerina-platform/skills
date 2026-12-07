@@ -24,6 +24,7 @@ cd <project-name>
 ```
 
 - Read the generated `Ballerina.toml` to understand the package (name, org, version)
+- Keep `org` different from the package `name`. When they match, configurable values in `Config.toml` or `BAL_CONFIG_DATA` are rejected at run time ("the module name '<name>' clashes with an imported organization name", then "unused configuration value")
 - For a workspace (multiple packages in one repo), see the workspace rules that [code-rules.md](code-rules.md) routes to
 
 ## Writing Ballerina Code
