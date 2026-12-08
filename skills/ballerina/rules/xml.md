@@ -1,6 +1,21 @@
 # XML Rules
 
-Read when checking XML against a schema, binding XML to records, or generating types from an XSD.
+Read when building XML, checking XML against a schema, binding XML to records, or generating types from an XSD.
+
+## Building XML
+
+Build XML with an `xml` template. A `string` inserted in content or an attribute is escaped (`<` becomes `&lt;`, `&`
+becomes `&amp;`); an `xml` value is inserted as markup. An insertion is a `string`, `int`, `float`, `decimal` or
+`boolean`, or `xml` in content only; not `()`, `json` or a record, and never a tag or attribute name. Never join
+strings and parse the result with `xml:fromString`: that breaks on a `<` or `&` in the data.
+
+```ballerina
+xml greeting = xml `<greeting id="${id}">${name}</greeting>`;
+xml page = xml `<p>${greeting}</p>`;
+xml books = xml `<book>One</book>` + xml `<book>Two</book>`; // a sequence of two elements
+xml items = xml:concat(...from string n in names select xml `<item>${n}</item>`);
+xml received = check xml:fromString(text); // only for XML you already hold as a string; HTTP body: getXmlPayload()
+```
 
 ## Checking against a schema
 

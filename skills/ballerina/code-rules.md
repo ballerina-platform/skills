@@ -12,7 +12,8 @@ Required rules for their domain, kept out of this file so you load only what app
 | An SAP system's OData or HTTP API (S/4HANA, SAP Gateway) | [rules/sap.md](rules/sap.md) |
 | A producer or consumer for a broker or queue (Kafka, RabbitMQ, NATS, JMS, Solace, …), or any listener that receives events — change-data-capture included | [rules/messaging.md](rules/messaging.md) |
 | A database client, or SQL queries | [rules/sql.md](rules/sql.md) |
-| Checking XML against a schema, binding XML to records, or types generated from an XSD (`bal xsd`) | [rules/xml.md](rules/xml.md) |
+| Building XML, checking it against a schema, binding XML to records, or types generated from an XSD (`bal xsd`) | [rules/xml.md](rules/xml.md) |
+| Matching, extracting, replacing or splitting text with a regular expression | [rules/regexp.md](rules/regexp.md) |
 | Rounding or formatting amounts (`decimal`) | [rules/numbers.md](rules/numbers.md) |
 | A GraphQL service | write the schema first if the user has not given one, then name Ballerina records after its types |
 | More than one package in the repo, or a service **plus** a `main` | [rules/workspace.md](rules/workspace.md) |
