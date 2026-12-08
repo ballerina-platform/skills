@@ -100,3 +100,4 @@ Required rules for their domain, kept out of this file so you load only what app
   | `extends`, generics | object type inclusion (`*Named;`), union types, `typedesc` parameters |
   | `users/{id}` resource path | `users/[string id]` |
   | `"Hello ${name}"` | ``string `Hello ${name}` `` — in a `"..."` literal `${name}` stays literal text, with no error |
+- A backtick template with no tag (`` `a ${x}` ``) is a raw template (`object:RawTemplate`): it keeps `strings` and `insertions` apart, so values are never spliced into text. `sql:ParameterizedQuery` is one. ``string `...` `` and `xml `...` `` build a `string` and `xml` instead. To accept a template in your own API, take `object:RawTemplate` (or a subtype), never a `string`.

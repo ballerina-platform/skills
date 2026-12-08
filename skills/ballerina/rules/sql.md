@@ -48,6 +48,20 @@ query string — that is both an injection risk and a type-binding one:
 sql:ParameterizedQuery q = `SELECT id, name FROM users WHERE id = ${userId}`;
 ```
 
+To build a dynamic query from parts (an `IN` list, optional conditions), join templates with `sql:queryConcat`; every
+value stays a bound parameter. Never build the query with a string template or `+`.
+
+```ballerina
+sql:ParameterizedQuery byIds = sql:queryConcat(`SELECT * FROM users WHERE id IN (`, sql:arrayFlattenQuery(ids), `)`);
+
+sql:ParameterizedQuery query = `SELECT * FROM users WHERE active = ${true}`;
+if city is string {
+    query = sql:queryConcat(query, ` AND city = ${city}`);
+}
+```
+
+An empty `ids` gives `IN ()`, which most databases reject: handle the empty list before querying.
+
 `queryRow()` raises `sql:NoRowsError` when nothing matches. That is an ordinary outcome for a
 lookup, not a failure — handle it in the union rather than letting it propagate:
 
