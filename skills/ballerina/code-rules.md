@@ -21,6 +21,7 @@ Required rules for their domain, kept out of this file so you load only what app
 | Writing tests — only when the user asked for them | [rules/tests.md](rules/tests.md) |
 | A `Dockerfile`, or packaging or deploying to Docker or Kubernetes | [rules/deployment.md](rules/deployment.md) |
 | A library meant to be used outside its repository, or packing or publishing a package | [rules/publishing.md](rules/publishing.md) |
+| `bal scan` reports issues, or changing `Scan.toml` or suppressing a rule | [rules/scan.md](rules/scan.md) |
 
 ## Structure
 
