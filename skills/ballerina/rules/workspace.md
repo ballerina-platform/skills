@@ -14,7 +14,7 @@ Keep a `main` in the same package only when it is genuinely startup work that mu
 
 ## Creating a new package
 
-From the workspace root, run `bal new <dir>` (with `-t lib` or `-t service` as needed). It creates the package and adds it to the `packages` array of the root `Ballerina.toml`; don't add it to the array by hand.
+From the workspace root, run `bal new <dir>` (with `-t lib` or `-t service` as needed). It creates the package and adds it to the `packages` array of the root `Ballerina.toml`; don't add it to the array by hand. Then check that the root `Ballerina.toml` has one `packages` key listing each package once: if the array had a trailing comma, `bal new` adds a second `packages` key, and it lists a package again if it was already there.
 
 ## Running commands
 
