@@ -20,7 +20,7 @@ Required rules for their domain, kept out of this file so you load only what app
 | The program connects to a broker, database, or other external server | [rules/integration-testing.md](rules/integration-testing.md) |
 | Writing tests — only when the user asked for them | [rules/tests.md](rules/tests.md) |
 | A `Dockerfile`, or packaging or deploying to Docker or Kubernetes | [rules/deployment.md](rules/deployment.md) |
-| A library package (no `main` and no service), or packing or publishing a package | [rules/publishing.md](rules/publishing.md) |
+| A library meant to be used outside its repository, or packing or publishing a package | [rules/publishing.md](rules/publishing.md) |
 
 ## Structure
 
@@ -75,7 +75,7 @@ Required rules for their domain, kept out of this file so you load only what app
 
 - `Config.toml` supplies `configurable` values at **run time**, not build time — a missing value fails the run, never the build.
 - Only create or populate it as part of running or testing, not while writing the code.
-- `Config.toml` may hold secrets: never commit it, and add it to `.gitignore` if it is missing there (`bal new` lists it). Put values for tests in `tests/Config.toml`, keep secrets out of it, and add `!tests/Config.toml` to `.gitignore`, since the bare `Config.toml` entry ignores that file too.
+- `Config.toml` may hold secrets: never commit it, and add it to `.gitignore` if it is missing there (`bal new` lists it). Put values for tests in `tests/Config.toml` and add `!tests/Config.toml` to `.gitignore` on a line after `Config.toml`, since the bare entry ignores that file too. Keep secrets out of it; tests get them from `BAL_CONFIG_VAR_<NAME>` or `BAL_CONFIG_DATA`.
 
 ## Logging & Observability
 
