@@ -75,7 +75,7 @@ Required rules for their domain, kept out of this file so you load only what app
 
 - `Config.toml` supplies `configurable` values at **run time**, not build time — a missing value fails the run, never the build.
 - Only create or populate it as part of running or testing, not while writing the code.
-- `Config.toml` is git-ignored and may hold secrets: never commit it. Put values for tests in `tests/Config.toml`.
+- `Config.toml` may hold secrets: never commit it, and add it to `.gitignore` if it is missing there (`bal new` lists it). Put values for tests in `tests/Config.toml`, keep secrets out of it, and add `!tests/Config.toml` to `.gitignore`, since the bare `Config.toml` entry ignores that file too.
 
 ## Logging & Observability
 

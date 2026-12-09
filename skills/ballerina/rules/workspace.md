@@ -18,7 +18,7 @@ From the workspace root, run `bal new <dir>` (with `-t lib` or `-t service` as n
 
 ## Running commands
 
-Run `bal build`, `bal test`, `bal format` and `bal scan` from the workspace root to cover every package. To target one package, pass its directory, for example `bal test orders`.
+Run `bal build` and `bal test` from the workspace root to cover every package; to target one package, pass its directory, for example `bal test orders`. `bal scan` covers the workspace from the root with scan tool 1.1.0 or later; with an older one, run it in each package directory. Format only the files you changed (`bal format <file>`).
 
 ## Guidelines
 
