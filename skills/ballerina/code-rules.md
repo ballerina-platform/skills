@@ -20,6 +20,7 @@ Required rules for their domain, kept out of this file so you load only what app
 | The program connects to a broker, database, or other external server | [rules/integration-testing.md](rules/integration-testing.md) |
 | Writing tests — only when the user asked for them | [rules/tests.md](rules/tests.md) |
 | A `Dockerfile`, or packaging or deploying to Docker or Kubernetes | [rules/deployment.md](rules/deployment.md) |
+| A library meant to be used outside its repository, or packing or publishing a package | [rules/publishing.md](rules/publishing.md) |
 
 ## Structure
 
@@ -44,6 +45,7 @@ Required rules for their domain, kept out of this file so you load only what app
 
 - Names must be descriptive. Single letters and bare abbreviations (`x`, `res`, `tmp`) are not acceptable; **two-word camelCase** is the norm for variables, parameters and record fields (e.g., `userName`, `baseUrl`, `responseBody`).
 - Exception: a record whose fields bind to external payload/JSON keys (e.g. via `cloneWithType()`) must use the **exact source key names** — even if that means single-word or PascalCase (e.g. `Name`, `CreatedDate`). The wire contract wins over the naming convention here. A key that is a Ballerina keyword is written as a quoted identifier, e.g. `string 'table;`; the JSON key `table` still binds. The same goes for any name that is a keyword, such as the langlib function `string:'join`.
+- Common domain words are reserved keywords: `order`, `field`, `worker`, `type`, `table`, `transaction`, `start`, `check`, `from`, `select`, `limit`, `join`, `map`, `error`. As a variable name they fail with errors that don't name the keyword (*invalid token 'order'*, *missing identifier*, *cannot assign a value to a type definition*). Pick another name (`purchaseOrder`), or quote it (`'order`).
 
 ## Function Calls
 
@@ -67,11 +69,13 @@ Required rules for their domain, kept out of this file so you load only what app
 - Submodules in `generated/<moduleName>/`: import as `import <packageName>.<moduleName>;` — the import should contain only the package name and submodule name, no path components.
 - **Never hand-add a dependency to `Ballerina.toml`** — an `import` plus `bal build` resolves and downloads it from Central. `[[dependency]]` blocks are only for pinning a version or pointing at a local repository, and `[[platform.*.dependency]]` for Java JARs; see [troubleshooting/packages.md](troubleshooting/packages.md).
 - **Never hand-edit `Dependencies.toml`** — the build tool manages it. Deleting it to force a clean re-resolution, then rebuilding, is a valid troubleshooting step.
+- Never edit anything under `target/`; the build regenerates it.
 
 ## Config.toml
 
 - `Config.toml` supplies `configurable` values at **run time**, not build time — a missing value fails the run, never the build.
 - Only create or populate it as part of running or testing, not while writing the code.
+- The package's `Config.toml` may hold secrets: never commit it, and add it to `.gitignore` if it is missing there (`bal new` lists it). Put non-secret test values in `tests/Config.toml`, which is committed so other checkouts and CI can run the tests, and add `!tests/Config.toml` to `.gitignore` on a line after `Config.toml`, since the bare entry ignores that file too. Keep secrets out of it; tests get secrets from `BAL_CONFIG_VAR_<NAME>` or `BAL_CONFIG_DATA`.
 
 ## Logging & Observability
 
