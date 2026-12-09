@@ -97,7 +97,7 @@ bal test --test-report      # produce HTML report
 
 | Symptom                             | Likely cause                                                              | Fix                                                              |
 | ----------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Tests not discovered                | Test file outside `tests/` or missing `@test:Config` annotation           | Move tests into the `tests/` folder                              |
+| Tests not discovered                | Test file outside `tests/` or missing `@test:Config` annotation           | Move tests into `tests/`; annotate each with `@test:Config`      |
 | Tests pass locally, fail in CI      | `Config.toml` not available to the CI runner                              | Provide `BAL_CONFIG_DATA`, `BAL_CONFIG_FILES`, or `BAL_CONFIG_VAR_*` |
 | Mock not applied                    | `test:mock()` applied to the wrong target                                 | Ensure the mock is installed before the function under test runs |
 | `ResourceUnavailableError` in tests | Port still bound from a previous run                                      | Use `before*` / `after*` to manage lifecycle                     |
