@@ -18,7 +18,7 @@ From the workspace root, run `bal new <dir>` (with `-t lib` or `-t service` as n
 
 ## Running commands
 
-Run `bal build` and `bal test` from the workspace root to cover every package; to target one package, pass its directory, for example `bal test orders`. `bal scan` covers the workspace from the root with scan tool 1.1.0 or later; with an older one (`bal tool list` shows the version), run it in each package directory. Format only the files you changed (`bal format <file>`).
+Run `bal build` and `bal test` from the workspace root to cover every package; to target one package, pass its directory, for example `bal test orders`. `bal scan` covers the workspace from the root with scan tool 0.13.0 or later (workspaces need Ballerina 2201.13.0 or later anyway); with an older one (`bal tool list` shows the version), run it in each package directory. Format only the files you changed (`bal format <file>`).
 
 ## Guidelines
 

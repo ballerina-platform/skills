@@ -75,7 +75,7 @@ Required rules for their domain, kept out of this file so you load only what app
 
 - `Config.toml` supplies `configurable` values at **run time**, not build time — a missing value fails the run, never the build.
 - Only create or populate it as part of running or testing, not while writing the code.
-- `Config.toml` may hold secrets: never commit it, and add it to `.gitignore` if it is missing there (`bal new` lists it). Put values for tests in `tests/Config.toml` and add `!tests/Config.toml` to `.gitignore` on a line after `Config.toml`, since the bare entry ignores that file too. Keep secrets out of it; tests get them from `BAL_CONFIG_VAR_<NAME>` or `BAL_CONFIG_DATA`.
+- The package's `Config.toml` may hold secrets: never commit it, and add it to `.gitignore` if it is missing there (`bal new` lists it). Put non-secret test values in `tests/Config.toml`, which is committed so other checkouts and CI can run the tests, and add `!tests/Config.toml` to `.gitignore` on a line after `Config.toml`, since the bare entry ignores that file too. Keep secrets out of it; tests get secrets from `BAL_CONFIG_VAR_<NAME>` or `BAL_CONFIG_DATA`.
 
 ## Logging & Observability
 
