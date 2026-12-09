@@ -1,0 +1,7 @@
+{
+  "id": "decimal-ascii-input",
+  "kind": "answer",
+  "title": "Check ASCII digits before parsing amounts",
+  "gap": "lang#44928",
+  "ballerina": "2201.14.0"
+}

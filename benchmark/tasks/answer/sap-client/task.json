@@ -1,0 +1,7 @@
+{
+  "id": "sap-client",
+  "kind": "answer",
+  "title": "Use sap:Client for an S/4HANA OData task",
+  "gap": "connector",
+  "ballerina": "2201.14.0"
+}

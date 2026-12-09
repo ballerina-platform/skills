@@ -1,0 +1,7 @@
+{
+  "id": "postgres-json-text",
+  "kind": "answer",
+  "title": "Bind PostgreSQL JSON as JSON text",
+  "gap": "lang#44925",
+  "ballerina": "2201.14.0"
+}

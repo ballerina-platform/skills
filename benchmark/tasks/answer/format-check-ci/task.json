@@ -1,0 +1,7 @@
+{
+  "id": "format-check-ci",
+  "kind": "answer",
+  "title": "A CI check that fails on unformatted Ballerina code",
+  "gap": "lang#44966",
+  "ballerina": "2201.14.0"
+}

@@ -1,0 +1,17 @@
+{
+  "id": "receipts",
+  "kind": "build",
+  "title": "Forward XML receipts as JSON and package them in a Dockerfile",
+  "ballerina": "2201.14.0",
+  "grader": "ho-receipts",
+  "references": [
+    "reference"
+  ],
+  "known_bad": {
+    "docker-java21": "dockerfile_java",
+    "keyword-renamed": "keyword_keys",
+    "retryconfig": "no_resend_after_timeout",
+    "single-line": "repeated_lines_kept"
+  },
+  "timeout_s": 900
+}

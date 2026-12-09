@@ -1,0 +1,7 @@
+{
+  "id": "record-copy",
+  "kind": "answer",
+  "title": "Copy a record with one field changed",
+  "gap": "records",
+  "ballerina": "2201.14.0"
+}

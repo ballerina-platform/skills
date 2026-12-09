@@ -1,0 +1,7 @@
+{
+  "id": "status-record-body",
+  "kind": "answer",
+  "title": "Return an error status as a typed record with a body",
+  "gap": "lang#44973",
+  "ballerina": "2201.14.0"
+}

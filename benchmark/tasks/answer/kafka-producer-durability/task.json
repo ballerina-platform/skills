@@ -1,0 +1,7 @@
+{
+  "id": "kafka-producer-durability",
+  "kind": "answer",
+  "title": "Kafka producer: acks=all with idempotence",
+  "gap": "lang#44926",
+  "ballerina": "2201.14.0"
+}

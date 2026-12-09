@@ -1,0 +1,11 @@
+{
+  "name": "build",
+  "tasks": [
+    "order-forward",
+    "receipts",
+    "shipment-status",
+    "sap-update",
+    "alert-router",
+    "checkout"
+  ]
+}

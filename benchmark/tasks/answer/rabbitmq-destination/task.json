@@ -1,0 +1,7 @@
+{
+  "id": "rabbitmq-destination",
+  "kind": "answer",
+  "title": "Set the RabbitMQ queue where the connector reads it",
+  "gap": "messaging",
+  "ballerina": "2201.14.0"
+}

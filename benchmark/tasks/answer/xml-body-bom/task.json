@@ -1,0 +1,7 @@
+{
+  "id": "xml-body-bom",
+  "kind": "answer",
+  "title": "Read an XML request body safely (content type, BOM)",
+  "gap": "lang#44902",
+  "ballerina": "2201.14.0"
+}
